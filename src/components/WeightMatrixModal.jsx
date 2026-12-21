@@ -15,7 +15,7 @@ export default function WeightMatrixModal({ isOpen, onClose }) {
             </div>
             <div>
               <h2 className="text-base font-[475] text-[#032125]">Fintech BA Dynamic Weight & Scoring Architecture</h2>
-              <p className="text-xs text-[#354d51] font-[475]">Official Q3 Evaluation Weights by Role Level</p>
+              <p className="text-xs text-[#354d51] font-[475]">Official Quarterly Evaluation Weights by Role Level</p>
             </div>
           </div>
           <button

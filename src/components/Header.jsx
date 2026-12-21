@@ -5,15 +5,18 @@ import {
   ChevronsRight, 
   Calculator, 
   Printer, 
-  LogOut 
+  LogOut,
+  CalendarPlus,
+  History
 } from 'lucide-react';
 
 export default function Header({ 
   onOpenWeightModal, 
+  onOpenCreateCycle,
   activeView, 
   setActiveView 
 }) {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, logout, periods, selectedPeriod, setSelectedPeriod } = useAuth();
 
   if (!currentUser) return null;
 
@@ -41,7 +44,7 @@ export default function Header({
               <div className="flex items-center space-x-2">
                 <span className="font-[475] text-sm tracking-wide text-white">EBE FINTECH</span>
                 <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-[2px] bg-[#0b363b] text-[#abffae] border border-[#0b363b]">
-                  Q3 2026
+                  {selectedPeriod || 'KPI Portal'}
                 </span>
               </div>
               <div className="text-[11px] text-[#a1c2c6] font-[475] hidden sm:block leading-none mt-0.5">
@@ -51,7 +54,7 @@ export default function Header({
           </div>
 
           {/* Subtitle / Context */}
-          <div className="hidden lg:flex items-center ml-4 pl-4 border-l border-[#0b363b]">
+          <div className="hidden xl:flex items-center ml-4 pl-4 border-l border-[#0b363b]">
             <span className="text-xs text-[#a1c2c6] font-[475]">
               {currentUser.role === 'EMPLOYEE' && 'Personal KPI Performance Scorecard'}
               {currentUser.role === 'TEAM_LEAD' && 'Team Lead Evaluation & Governance Hub'}
@@ -61,25 +64,54 @@ export default function Header({
         </div>
 
         {/* Action Controls & User Pill */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3">
+        <div className="flex items-center space-x-2 sm:space-x-2.5">
+          {/* Cycle / History Switcher */}
+          {periods.length > 0 && (
+            <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-[#0b363b] border border-[#0b363b]">
+              <History className="w-3.5 h-3.5 text-[#abffae] shrink-0" />
+              <select
+                aria-label="Select KPI Cycle"
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                className="bg-transparent text-[#ffffff] text-xs font-mono font-[475] focus:outline-none cursor-pointer pr-1"
+              >
+                {periods.map((p, idx) => (
+                  <option key={p.period} value={p.period} className="bg-[#032125] text-white">
+                    {p.period}{idx === 0 ? ' (Latest)' : ' (History)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Create New KPI Cycle Button (available to all team members) */}
+          <button
+            type="button"
+            onClick={onOpenCreateCycle}
+            className="rounded-full px-3.5 py-1.5 text-xs font-[475] bg-[#abffae] hover:bg-[#96f799] text-[#032125] border border-[#abffae] transition-all flex items-center space-x-1.5 cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New KPI Cycle</span>
+          </button>
+
           {/* Scoring Rules Pill Button */}
           <button
             type="button"
             onClick={onOpenWeightModal}
-            className="rounded-full px-3.5 py-1.5 text-xs font-[475] border border-[#0b363b] bg-[#032125] text-[#a1c2c6] hover:text-white hover:border-[#abffae] hover:shadow-glow-verdant transition-all flex items-center space-x-1.5 cursor-pointer"
+            className="rounded-full px-3 py-1.5 text-xs font-[475] border border-[#0b363b] bg-[#032125] text-[#a1c2c6] hover:text-white hover:border-[#abffae] hover:shadow-glow-verdant transition-all flex items-center space-x-1.5 cursor-pointer"
           >
             <Calculator className="w-3.5 h-3.5 text-[#abffae]" />
-            <span className="hidden md:inline">Scoring Rules</span>
+            <span className="hidden lg:inline">Scoring Rules</span>
           </button>
 
           {/* Print Button */}
           <button
             type="button"
             onClick={handlePrint}
-            className="rounded-full px-3.5 py-1.5 text-xs font-[475] border border-[#0b363b] bg-[#032125] text-[#a1c2c6] hover:text-white hover:border-[#a1c2c6] transition-all flex items-center space-x-1.5 cursor-pointer"
+            className="rounded-full px-3 py-1.5 text-xs font-[475] border border-[#0b363b] bg-[#032125] text-[#a1c2c6] hover:text-white hover:border-[#a1c2c6] transition-all flex items-center space-x-1.5 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Print / PDF</span>
+            <span className="hidden lg:inline">Print / PDF</span>
           </button>
 
           {/* User Profile Pill Badge */}

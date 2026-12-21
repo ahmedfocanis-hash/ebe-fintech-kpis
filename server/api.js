@@ -121,10 +121,239 @@ router.get('/taxonomy', (req, res) => {
   });
 });
 
+// Helper: sort period strings like "Q4 2026" chronologically descending
+function parsePeriodSortKey(period) {
+  if (!period) return { year: 0, quarter: 0, label: '' };
+  const match = String(period).trim().match(/^Q([1-4])\s*(\d{4})$/i);
+  if (match) {
+    return { year: Number(match[2]), quarter: Number(match[1]), label: String(period).trim() };
+  }
+  const yearMatch = String(period).match(/(\d{4})/);
+  return { year: yearMatch ? Number(yearMatch[1]) : 0, quarter: 0, label: String(period).trim() };
+}
+
+function comparePeriodsDesc(a, b) {
+  const ka = parsePeriodSortKey(a.period || a);
+  const kb = parsePeriodSortKey(b.period || b);
+  if (kb.year !== ka.year) return kb.year - ka.year;
+  if (kb.quarter !== ka.quarter) return kb.quarter - ka.quarter;
+  return String(kb.label).localeCompare(String(ka.label));
+}
+
+function computeNextPeriod(latestPeriod) {
+  const match = String(latestPeriod || '').trim().match(/^Q([1-4])\s*(\d{4})$/i);
+  if (!match) {
+    const now = new Date();
+    const q = Math.floor(now.getMonth() / 3) + 1;
+    return `Q${q} ${now.getFullYear()}`;
+  }
+  let q = Number(match[1]);
+  let year = Number(match[2]);
+  if (q >= 4) {
+    q = 1;
+    year += 1;
+  } else {
+    q += 1;
+  }
+  return `Q${q} ${year}`;
+}
+
+// GET /api/periods - List all existing KPI cycles with counts (history preserved)
+router.get('/periods', authenticateToken, async (req, res) => {
+  try {
+    const rows = await db.all(`
+      SELECT
+        s.period,
+        COUNT(*) as total_scorecards,
+        SUM(CASE WHEN s.status = 'Draft' THEN 1 ELSE 0 END) as draft_count,
+        SUM(CASE WHEN s.status = 'Submitted' THEN 1 ELSE 0 END) as submitted_count,
+        SUM(CASE WHEN s.status = 'Reviewed' THEN 1 ELSE 0 END) as reviewed_count,
+        SUM(CASE WHEN s.status = 'Audited' THEN 1 ELSE 0 END) as audited_count,
+        SUM(CASE WHEN s.status = 'Needs Revision' THEN 1 ELSE 0 END) as needs_revision_count,
+        MAX(s.id) as latest_id
+      FROM scorecards s
+      GROUP BY s.period
+    `);
+
+    const periods = rows
+      .map(r => ({
+        period: r.period,
+        total_scorecards: Number(r.total_scorecards) || 0,
+        draft_count: Number(r.draft_count) || 0,
+        submitted_count: Number(r.submitted_count) || 0,
+        reviewed_count: Number(r.reviewed_count) || 0,
+        audited_count: Number(r.audited_count) || 0,
+        needs_revision_count: Number(r.needs_revision_count) || 0,
+        latest_id: Number(r.latest_id) || 0
+      }))
+      .sort(comparePeriodsDesc);
+
+    const existingUserPeriods = await db.all(`
+      SELECT user_id, period, id, status FROM scorecards ORDER BY id DESC
+    `);
+
+    const defaultPeriod = periods.length > 0 ? periods[0].period : 'Q4 2026';
+    const suggestedNextPeriod = periods.length > 0 ? computeNextPeriod(periods[0].period) : 'Q4 2026';
+
+    res.json({
+      success: true,
+      periods,
+      defaultPeriod,
+      suggestedNextPeriod,
+      userPeriodMap: existingUserPeriods
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/scorecards/cycles - Create a new KPI cycle (idempotent, NEVER clears history)
+router.post('/scorecards/cycles', authenticateToken, async (req, res) => {
+  try {
+    const rawPeriod = req.body?.period;
+    const requestedUserIds = req.body?.userIds;
+
+    const cleanPeriod = String(rawPeriod || '').trim().replace(/\s+/g, ' ');
+    if (!cleanPeriod || cleanPeriod.length < 2 || cleanPeriod.length > 40) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid KPI cycle name (e.g. "Q4 2026").'
+      });
+    }
+
+    // Fetch all eligible evaluated users (EMPLOYEE and TEAM_LEAD)
+    const eligibleUsers = await db.all(`
+      SELECT id, name, email, role, level
+      FROM users
+      WHERE role IN ('EMPLOYEE', 'TEAM_LEAD')
+      ORDER BY CASE role WHEN 'TEAM_LEAD' THEN 1 ELSE 2 END, id ASC
+    `);
+
+    let targetUsers = [];
+    if (req.user.role === 'EMPLOYEE') {
+      // Any employee can create their own scorecard for the new cycle
+      const selfUser = eligibleUsers.find(u => Number(u.id) === Number(req.user.id));
+      if (!selfUser) {
+        return res.status(403).json({ success: false, message: 'User account is not eligible for KPI scorecards.' });
+      }
+      targetUsers = [selfUser];
+    } else {
+      // Team Lead and Executive Auditors can create for all or selected evaluated members
+      if (Array.isArray(requestedUserIds) && requestedUserIds.length > 0) {
+        const idSet = new Set(requestedUserIds.map(id => Number(id)));
+        targetUsers = eligibleUsers.filter(u => idSet.has(Number(u.id)));
+      } else {
+        targetUsers = eligibleUsers;
+      }
+    }
+
+    if (targetUsers.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No eligible team members selected for this KPI cycle.'
+      });
+    }
+
+    // Load KPI definitions from DB (fallback to taxonomy if needed)
+    let kpiRows = await db.all(`SELECT id FROM kpis ORDER BY category_id ASC, order_idx ASC`);
+    if (!kpiRows || kpiRows.length === 0) {
+      kpiRows = KPIS.map(k => ({ id: k.id }));
+    }
+
+    const created = [];
+    const skipped = [];
+
+    for (const user of targetUsers) {
+      // Strict history-preservation guard: never overwrite or duplicate an existing (user_id, period)
+      const existing = await db.get(
+        `SELECT id, status FROM scorecards WHERE user_id = ? AND LOWER(TRIM(period)) = LOWER(TRIM(?)) LIMIT 1`,
+        [user.id, cleanPeriod]
+      );
+
+      if (existing) {
+        skipped.push({
+          user_id: user.id,
+          name: user.name,
+          scorecard_id: existing.id,
+          status: existing.status
+        });
+        continue;
+      }
+
+      const scRes = await db.run(
+        `INSERT INTO scorecards (
+          user_id, period, status, self_submitted_at, reviewed_at, audited_at, manager_id,
+          self_composite_score, final_composite_score, tier, overall_manager_notes
+        ) VALUES (?, ?, 'Draft', null, null, null, null, 0.00, 0.00, 'Pending', '')`,
+        [user.id, cleanPeriod]
+      );
+
+      const newScorecardId = Number(scRes.lastInsertRowid);
+
+      const itemStmts = kpiRows.map(kpi => ({
+        sql: `INSERT INTO scorecard_items (scorecard_id, kpi_id, self_score, manager_score, manager_notes, auditor_comment)
+              VALUES (?, ?, 0, 0, '', null)`,
+        args: [newScorecardId, kpi.id]
+      }));
+      await db.batch(itemStmts);
+
+      await db.run(
+        `INSERT INTO audit_logs (scorecard_id, author_id, author_name, action, comment, created_at)
+         VALUES (?, ?, ?, 'CYCLE_CREATED', ?, CURRENT_TIMESTAMP)`,
+        [
+          newScorecardId,
+          req.user.id,
+          req.user.name || 'Portal User',
+          `Initialized ${cleanPeriod} KPI scorecard with ${kpiRows.length} criteria. Previous cycles preserved as history.`
+        ]
+      );
+
+      created.push({
+        user_id: user.id,
+        name: user.name,
+        scorecard_id: newScorecardId,
+        period: cleanPeriod,
+        status: 'Draft'
+      });
+    }
+
+    req._transitionLogged = true;
+    writeProductionLog(
+      `KPI cycle '${cleanPeriod}' triggered by ${req.user.name}: ${created.length} created, ${skipped.length} skipped (history preserved)`,
+      req,
+      201
+    );
+
+    const alreadyExists = created.length === 0 && skipped.length > 0;
+    const message = alreadyExists
+      ? `${cleanPeriod} scorecards already exist for the selected member(s). Existing history was preserved.`
+      : `Created ${created.length} new ${cleanPeriod} scorecard(s)${skipped.length > 0 ? ` (${skipped.length} existing skipped)` : ''}. Previous cycles remain untouched.`;
+
+    res.status(alreadyExists ? 200 : 201).json({
+      success: true,
+      period: cleanPeriod,
+      created,
+      skipped,
+      alreadyExists,
+      message
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // GET /api/scorecards - List scorecards with RBAC filtering
 router.get('/scorecards', authenticateToken, async (req, res) => {
   try {
-    const { status, level, search } = req.query;
+    const { status, level, search, period } = req.query;
+
+    const params = [];
+    let latestSubquery = `SELECT MAX(id) FROM scorecards`;
+    if (period && period !== 'All') {
+      latestSubquery += ` WHERE period = ?`;
+      params.push(period);
+    }
+    latestSubquery += ` GROUP BY user_id`;
 
     let query = `
       SELECT 
@@ -141,11 +370,8 @@ router.get('/scorecards', authenticateToken, async (req, res) => {
       FROM scorecards s
       JOIN users u ON s.user_id = u.id
       LEFT JOIN users m ON s.manager_id = m.id
-      WHERE s.id IN (
-        SELECT MAX(id) FROM scorecards GROUP BY user_id
-      )
+      WHERE s.id IN (${latestSubquery})
     `;
-    const params = [];
 
     // RBAC:
     if (req.user.role === 'TEAM_LEAD') {
@@ -184,14 +410,22 @@ router.get('/scorecards', authenticateToken, async (req, res) => {
   }
 });
 
-// GET /api/scorecards/user/:userId - Get employee's active scorecard with RBAC
+// GET /api/scorecards/user/:userId - Get employee's active scorecard (optionally by period) with RBAC
 router.get('/scorecards/user/:userId', authenticateToken, async (req, res) => {
   try {
     const targetUserId = Number(req.params.userId);
+    const { period } = req.query;
 
     // RBAC: Employee can only view their own scorecard
     if (req.user.role === 'EMPLOYEE' && req.user.id !== targetUserId) {
       return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own scorecard' });
+    }
+
+    const params = [targetUserId];
+    let periodClause = '';
+    if (period && period !== 'All') {
+      periodClause = ' AND s.period = ?';
+      params.push(period);
     }
 
     const scorecard = await db.get(`
@@ -206,13 +440,20 @@ router.get('/scorecards/user/:userId', authenticateToken, async (req, res) => {
       FROM scorecards s
       JOIN users u ON s.user_id = u.id
       LEFT JOIN users m ON s.manager_id = m.id
-      WHERE s.user_id = ?
+      WHERE s.user_id = ?${periodClause}
       ORDER BY s.id DESC
       LIMIT 1
-    `, [targetUserId]);
+    `, params);
 
     if (!scorecard) {
-      return res.status(404).json({ success: false, message: 'Scorecard not found for user' });
+      return res.status(404).json({
+        success: false,
+        notFoundForPeriod: Boolean(period),
+        period: period || null,
+        message: period
+          ? `No scorecard found for period ${period}`
+          : 'Scorecard not found for user'
+      });
     }
 
     // Get Items
@@ -776,19 +1017,31 @@ router.put('/scorecards/:id/auditor-review', authenticateToken, async (req, res)
   }
 });
 
-// GET /api/analytics/leaderboard - Team ranking, metrics, and tiers
+// GET /api/analytics/leaderboard - Team ranking, metrics, and tiers (scoped by period)
 router.get('/analytics/leaderboard', authenticateToken, async (req, res) => {
   try {
+    const { period } = req.query;
+    const params = [];
+    let latestSubquery = `SELECT MAX(id) FROM scorecards`;
+    if (period && period !== 'All') {
+      latestSubquery += ` WHERE period = ?`;
+      params.push(period);
+    }
+    latestSubquery += ` GROUP BY user_id`;
+
     const scorecards = await db.all(`
       SELECT 
         s.id, s.user_id, s.period, s.status, s.self_submitted_at, s.reviewed_at, s.audited_at,
-        s.self_composite_score, s.final_composite_score, s.tier,
+        COALESCE(s.self_composite_score, 0.0) as self_composite_score,
+        COALESCE(s.final_composite_score, 0.0) as final_composite_score,
+        COALESCE(s.tier, 'Pending') as tier,
         u.name as employee_name, u.email as employee_email, u.level as employee_level,
         u.title as employee_title, u.avatar as employee_avatar, u.role as employee_role
       FROM scorecards s
       JOIN users u ON s.user_id = u.id
+      WHERE s.id IN (${latestSubquery})
       ORDER BY s.final_composite_score DESC, s.self_composite_score DESC
-    `);
+    `, params);
 
     const counts = {
       total: scorecards.length,
@@ -821,19 +1074,28 @@ router.get('/analytics/leaderboard', authenticateToken, async (req, res) => {
   }
 });
 
-// GET /api/audit-feed - Manager Comments & Audit Feed across all team scorecards
+// GET /api/audit-feed - Manager Comments & Audit Feed across team scorecards (scoped by period)
 router.get('/audit-feed', authenticateToken, async (req, res) => {
   try {
+    const { period } = req.query;
+    const params = [];
+    let whereClause = `WHERE al.action != 'CYCLE_CREATED'`;
+    if (period && period !== 'All') {
+      whereClause += ` AND s.period = ?`;
+      params.push(period);
+    }
+
     const feed = await db.all(`
       SELECT 
         al.id, al.scorecard_id, al.author_id, al.author_name, al.action, al.comment, al.created_at,
-        s.user_id, s.status as scorecard_status, s.final_composite_score, s.tier,
+        s.user_id, s.period, s.status as scorecard_status, s.final_composite_score, s.tier,
         u.name as employee_name, u.email as employee_email, u.level as employee_level, u.avatar as employee_avatar
       FROM audit_logs al
       JOIN scorecards s ON al.scorecard_id = s.id
       JOIN users u ON s.user_id = u.id
+      ${whereClause}
       ORDER BY al.id DESC
-    `);
+    `, params);
     res.json({ success: true, feed });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

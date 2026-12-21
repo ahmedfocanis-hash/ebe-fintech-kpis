@@ -28,9 +28,28 @@ export async function fetchTaxonomy() {
   return res.json();
 }
 
+export async function fetchPeriods() {
+  const res = await fetch(`${API_BASE}/periods`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function createKpiCycle(data) {
+  const res = await fetch(`${API_BASE}/scorecards/cycles`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(data),
+  });
+  return res.json();
+}
+
 export async function fetchScorecards(params = {}) {
-  const query = new URLSearchParams(params).toString();
-  const res = await fetch(`${API_BASE}/scorecards?${query}`, {
+  const filtered = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+  );
+  const query = new URLSearchParams(filtered).toString();
+  const res = await fetch(`${API_BASE}/scorecards${query ? `?${query}` : ''}`, {
     headers: getAuthHeaders(),
   });
   return res.json();
@@ -43,8 +62,9 @@ export async function fetchScorecardById(id) {
   return res.json();
 }
 
-export async function fetchScorecardByUserId(userId) {
-  const res = await fetch(`${API_BASE}/scorecards/user/${userId}`, {
+export async function fetchScorecardByUserId(userId, period) {
+  const query = period ? `?${new URLSearchParams({ period }).toString()}` : '';
+  const res = await fetch(`${API_BASE}/scorecards/user/${userId}${query}`, {
     headers: getAuthHeaders(),
   });
   return res.json();
@@ -104,15 +124,17 @@ export async function saveAuditorReview(scorecardId, data) {
   return res.json();
 }
 
-export async function fetchLeaderboard() {
-  const res = await fetch(`${API_BASE}/analytics/leaderboard`, {
+export async function fetchLeaderboard(period) {
+  const query = period ? `?${new URLSearchParams({ period }).toString()}` : '';
+  const res = await fetch(`${API_BASE}/analytics/leaderboard${query}`, {
     headers: getAuthHeaders(),
   });
   return res.json();
 }
 
-export async function fetchAuditFeed() {
-  const res = await fetch(`${API_BASE}/audit-feed`, {
+export async function fetchAuditFeed(period) {
+  const query = period ? `?${new URLSearchParams({ period }).toString()}` : '';
+  const res = await fetch(`${API_BASE}/audit-feed${query}`, {
     headers: getAuthHeaders(),
   });
   return res.json();

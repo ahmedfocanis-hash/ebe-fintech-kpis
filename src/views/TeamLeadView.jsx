@@ -16,11 +16,12 @@ import {
   MessageSquare, 
   RotateCcw,
   UserCheck,
-  Lock
+  Lock,
+  CalendarPlus
 } from 'lucide-react';
 
-export default function TeamLeadView({ onInspectScorecard }) {
-  const { currentUser, showToast } = useAuth();
+export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) {
+  const { currentUser, showToast, users, selectedPeriod, cycleRefreshKey, periods } = useAuth();
   const [scorecards, setScorecards] = useState([]);
   const [auditFeed, setAuditFeed] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,8 +40,8 @@ export default function TeamLeadView({ onInspectScorecard }) {
     setLoading(true);
     try {
       const [scData, feedData] = await Promise.all([
-        fetchScorecards(),
-        fetchAuditFeed()
+        fetchScorecards(selectedPeriod ? { period: selectedPeriod } : {}),
+        fetchAuditFeed(selectedPeriod || undefined)
       ]);
       if (scData.success) {
         setScorecards(scData.scorecards);
@@ -57,7 +58,13 @@ export default function TeamLeadView({ onInspectScorecard }) {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [selectedPeriod, cycleRefreshKey]);
+
+  const totalEligibleTeamMembers = useMemo(() => {
+    return users.filter(u => u.role === 'EMPLOYEE' || u.role === 'TEAM_LEAD').length;
+  }, [users]);
+
+  const missingMembersInPeriod = Math.max(0, totalEligibleTeamMembers - scorecards.length);
 
   const teamScorecards = useMemo(() => {
     return scorecards.filter(s => s.user_id !== currentUser?.id && s.employee_role !== 'TEAM_LEAD');
@@ -152,7 +159,7 @@ export default function TeamLeadView({ onInspectScorecard }) {
                 </span>
               </div>
               <p className="text-xs text-[#354d51] mt-1">
-                Direct Reports: Yousef Ali (Senior BA), ALy Alaa (Junior BA), Rawan Mohamed (Junior BA) &bull; Q3 2026 Cycle
+                Direct Reports: Yousef Ali (Senior BA), ALy Alaa (Junior BA), Rawan Mohamed (Junior BA) &bull; {selectedPeriod || 'Active'} Cycle
               </p>
             </div>
           </div>
@@ -167,6 +174,23 @@ export default function TeamLeadView({ onInspectScorecard }) {
           </div>
         </div>
       </div>
+
+      {/* Missing team scorecards banner for selected period */}
+      {selectedPeriod && !loading && missingMembersInPeriod > 0 && onOpenCreateCycle && (
+        <div className="bg-[#eafde8] border border-[#abffae] rounded-[2px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-[#032125] font-[475]">
+            <strong>{missingMembersInPeriod}</strong> team member(s) do not have a scorecard in <strong>{selectedPeriod}</strong> yet. Existing scorecards remain untouched.
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenCreateCycle(selectedPeriod)}
+            className="rounded-full px-3.5 py-1.5 bg-[#032125] text-[#abffae] hover:bg-[#0b363b] text-xs font-[475] transition-colors flex items-center space-x-1.5 shrink-0 cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            <span>Add Missing {selectedPeriod} Scorecards</span>
+          </button>
+        </div>
+      )}
 
       {/* TWO PILL TABS */}
       <div className="flex items-center space-x-2 border-b border-[#ebebeb] pb-3">
@@ -569,7 +593,8 @@ export default function TeamLeadView({ onInspectScorecard }) {
       {activeTab === 'self' && (
         <div>
           <EmployeeView 
-            targetUserId={currentUser?.id} 
+            targetUserId={currentUser?.id}
+            onOpenCreateCycle={onOpenCreateCycle}
           />
         </div>
       )}

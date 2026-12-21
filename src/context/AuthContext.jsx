@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { fetchUsers, loginUser } from '../utils/api.js';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { fetchUsers, loginUser, fetchPeriods } from '../utils/api.js';
 
 const AuthContext = createContext();
 
@@ -13,11 +13,18 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
+  // KPI Cycle / Period state (preserves history across quarters)
+  const [periods, setPeriods] = useState([]);
+  const [selectedPeriod, setSelectedPeriod] = useState('');
+  const [suggestedNextPeriod, setSuggestedNextPeriod] = useState('Q4 2026');
+  const [userPeriodMap, setUserPeriodMap] = useState([]);
+  const [cycleRefreshKey, setCycleRefreshKey] = useState(0);
+
   const showToast = (message, type = 'info') => {
     setToast({ message, type, id: Date.now() });
     setTimeout(() => {
       setToast(prev => (prev?.message === message ? null : prev));
-    }, 4000);
+    }, 4500);
   };
 
   const loadUsers = async () => {
@@ -33,9 +40,46 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const refreshPeriods = useCallback(async (preferPeriod) => {
+    const token = localStorage.getItem('fintech_kpi_token');
+    if (!token) return null;
+    try {
+      const data = await fetchPeriods();
+      if (data.success) {
+        setPeriods(data.periods || []);
+        setSuggestedNextPeriod(data.suggestedNextPeriod || 'Q4 2026');
+        setUserPeriodMap(data.userPeriodMap || []);
+        setSelectedPeriod(prev => {
+          if (preferPeriod) return preferPeriod;
+          const exists = (data.periods || []).some(p => p.period === prev);
+          if (prev && exists) return prev;
+          return data.defaultPeriod || '';
+        });
+        return data;
+      }
+    } catch (err) {
+      console.error('Failed to load periods:', err);
+    }
+    return null;
+  }, []);
+
+  const triggerCycleRefresh = useCallback(() => {
+    setCycleRefreshKey(k => k + 1);
+  }, []);
+
   useEffect(() => {
     loadUsers();
   }, []);
+
+  useEffect(() => {
+    if (currentUser) {
+      refreshPeriods();
+    } else {
+      setPeriods([]);
+      setSelectedPeriod('');
+      setUserPeriodMap([]);
+    }
+  }, [currentUser?.id, refreshPeriods]);
 
   const login = async (credentials) => {
     try {
@@ -71,7 +115,15 @@ export function AuthProvider({ children }) {
       logout,
       refreshUsers: loadUsers,
       toast,
-      showToast
+      showToast,
+      periods,
+      selectedPeriod,
+      setSelectedPeriod,
+      suggestedNextPeriod,
+      userPeriodMap,
+      refreshPeriods,
+      cycleRefreshKey,
+      triggerCycleRefresh
     }}>
       {children}
     </AuthContext.Provider>

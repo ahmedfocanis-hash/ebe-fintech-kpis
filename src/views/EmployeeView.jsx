@@ -15,11 +15,13 @@ import {
   MessageSquare, 
   ChevronDown, 
   ChevronUp, 
-  AlertCircle
+  AlertCircle,
+  CalendarPlus,
+  History
 } from 'lucide-react';
 
-export default function EmployeeView({ targetUserId, onSwitchView }) {
-  const { currentUser, showToast, users } = useAuth();
+export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateCycle }) {
+  const { currentUser, showToast, users, selectedPeriod, periods, setSelectedPeriod, cycleRefreshKey } = useAuth();
 
   const effectiveUserId = useMemo(() => {
     if (targetUserId) return Number(targetUserId);
@@ -37,9 +39,10 @@ export default function EmployeeView({ targetUserId, onSwitchView }) {
   const [collapsedCategories, setCollapsedCategories] = useState({});
 
   const loadScorecard = async () => {
+    if (!effectiveUserId) return;
     setLoading(true);
     try {
-      const data = await fetchScorecardByUserId(effectiveUserId);
+      const data = await fetchScorecardByUserId(effectiveUserId, selectedPeriod || undefined);
       if (data.success && data.scorecard) {
         setScorecard(data.scorecard);
         setItemsState(data.scorecard.items.map(item => ({
@@ -53,10 +56,15 @@ export default function EmployeeView({ targetUserId, onSwitchView }) {
           category_id: item.category_id,
           order_idx: item.order_idx
         })));
+      } else {
+        setScorecard(null);
+        setItemsState([]);
       }
     } catch (err) {
       console.error('Failed to load scorecard:', err);
       showToast('Error loading scorecard: ' + err.message, 'error');
+      setScorecard(null);
+      setItemsState([]);
     } finally {
       setLoading(false);
     }
@@ -64,7 +72,7 @@ export default function EmployeeView({ targetUserId, onSwitchView }) {
 
   useEffect(() => {
     loadScorecard();
-  }, [effectiveUserId]);
+  }, [effectiveUserId, selectedPeriod, cycleRefreshKey]);
 
   const isReadOnly = scorecard?.status === 'Submitted' || scorecard?.status === 'Reviewed' || scorecard?.status === 'Audited' || scorecard?.status === 'Needs Revision';
 
@@ -200,29 +208,85 @@ export default function EmployeeView({ targetUserId, onSwitchView }) {
   }
 
   if (!scorecard) {
+    const canCreateThis = onOpenCreateCycle && (
+      currentUser?.role !== 'EMPLOYEE' || Number(currentUser?.id) === Number(effectiveUserId)
+    );
+    const fallbackPeriod = periods.find(p => p.period !== selectedPeriod)?.period;
+
     return (
       <div className="max-w-md mx-auto my-16 bg-white border border-[#ebebeb] rounded-[2px] p-8 text-center space-y-4">
         <div className="w-10 h-10 rounded-full bg-[#fafafa] border border-[#ebebeb] flex items-center justify-center mx-auto text-[#437278]">
           <AlertCircle className="w-5 h-5" />
         </div>
         <div>
-          <h3 className="text-sm font-[475] text-[#032125]">No Active Scorecard</h3>
-          <p className="text-[#354d51] text-xs mt-1">Scorecard record could not be loaded for user ID {effectiveUserId || 'unknown'}.</p>
+          <h3 className="text-sm font-[475] text-[#032125]">
+            {selectedPeriod ? `No ${selectedPeriod} Scorecard Yet` : 'No Active Scorecard'}
+          </h3>
+          <p className="text-[#354d51] text-xs mt-1 leading-relaxed">
+            {selectedPeriod
+              ? `This member does not have a KPI scorecard for ${selectedPeriod} yet. Previous cycles remain preserved in history.`
+              : `Scorecard record could not be loaded for user ID ${effectiveUserId || 'unknown'}.`}
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={loadScorecard}
-          className="px-4 py-2 rounded-full bg-[#032125] text-white text-xs font-[475] hover:bg-[#0b363b] transition-all cursor-pointer"
-        >
-          Retry Loading
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {canCreateThis && (
+            <button
+              type="button"
+              onClick={() => onOpenCreateCycle(selectedPeriod || '')}
+              className="px-4 py-2 rounded-full bg-[#abffae] text-[#032125] border border-[#0b363b] text-xs font-[475] hover:bg-[#96f799] transition-all flex items-center space-x-1.5 cursor-pointer"
+            >
+              <CalendarPlus className="w-3.5 h-3.5" />
+              <span>Create {selectedPeriod || 'New'} Scorecard</span>
+            </button>
+          )}
+          {fallbackPeriod && (
+            <button
+              type="button"
+              onClick={() => setSelectedPeriod(fallbackPeriod)}
+              className="px-4 py-2 rounded-full bg-white text-[#032125] border border-[#ebebeb] text-xs font-[475] hover:bg-[#fafafa] transition-all flex items-center space-x-1.5 cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5 text-[#437278]" />
+              <span>View {fallbackPeriod}</span>
+            </button>
+          )}
+          {!fallbackPeriod && (
+            <button
+              type="button"
+              onClick={loadScorecard}
+              className="px-4 py-2 rounded-full bg-[#032125] text-white text-xs font-[475] hover:bg-[#0b363b] transition-all cursor-pointer"
+            >
+              Retry Loading
+            </button>
+          )}
+        </div>
       </div>
     );
   }
 
+  const isHistoricalCycle = periods.length > 1 && periods[0]?.period !== scorecard.period;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-32">
       
+      {/* Historical Cycle Indicator Banner */}
+      {isHistoricalCycle && (
+        <div className="bg-[#e2f4ff] border border-[#a1c2c6] rounded-[2px] px-4 py-2.5 flex items-center justify-between text-xs text-[#123a88]">
+          <div className="flex items-center space-x-2">
+            <History className="w-4 h-4 shrink-0" />
+            <span>
+              Viewing historical cycle <strong>{scorecard.period}</strong>. Switch cycles anytime from the top bar.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedPeriod(periods[0].period)}
+            className="rounded-full px-3 py-1 bg-white border border-[#a1c2c6] text-[#123a88] hover:bg-[#fafafa] font-[475] cursor-pointer"
+          >
+            Jump to {periods[0].period}
+          </button>
+        </div>
+      )}
+
       {/* Top Banner / Employee Profile Card */}
       <div className="bg-white border border-[#ebebeb] rounded-[2px] p-6 card-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">

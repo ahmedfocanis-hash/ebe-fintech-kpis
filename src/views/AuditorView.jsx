@@ -19,8 +19,8 @@ import {
   FileText 
 } from 'lucide-react';
 
-export default function AuditorView({ onInspectScorecard }) {
-  const { currentUser, showToast } = useAuth();
+export default function AuditorView({ onInspectScorecard, onOpenCreateCycle }) {
+  const { currentUser, showToast, selectedPeriod, cycleRefreshKey } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedScorecardId, setSelectedScorecardId] = useState(null);
@@ -34,7 +34,7 @@ export default function AuditorView({ onInspectScorecard }) {
   const loadData = async () => {
     setLoading(true);
     try {
-      const res = await fetchLeaderboard();
+      const res = await fetchLeaderboard(selectedPeriod || undefined);
       if (res.success) {
         setData(res);
       }
@@ -47,7 +47,7 @@ export default function AuditorView({ onInspectScorecard }) {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [selectedPeriod, cycleRefreshKey]);
 
   const leaderboard = data?.leaderboard || [];
 
@@ -98,7 +98,7 @@ export default function AuditorView({ onInspectScorecard }) {
                 </span>
               </div>
               <p className="text-xs text-[#354d51] font-[475] mt-1">
-                Executive Director Oversight &bull; Real-Time Merit Ranking & Promotion Matrix
+                Executive Director Oversight &bull; Real-Time Merit Ranking & Promotion Matrix &bull; {selectedPeriod || 'Active'} Cycle
               </p>
             </div>
           </div>

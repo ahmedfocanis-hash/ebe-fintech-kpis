@@ -38,7 +38,7 @@ export default function LoginPage() {
             </div>
             <span className="font-[475] text-xs tracking-wider text-white">EBE FINTECH GOVERNANCE</span>
             <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-[2px] bg-[#0b363b] text-[#abffae]">
-              CYCLE Q3 2026
+              QUARTERLY CYCLES
             </span>
           </div>
 
