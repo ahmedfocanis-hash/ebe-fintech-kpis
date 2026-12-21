@@ -28,7 +28,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
   const [selectedScorecardId, setSelectedScorecardId] = useState(null);
   const [isGradeModalOpen, setIsGradeModalOpen] = useState(false);
 
-  // Tab State: 'team' (Team Scorecards 3 BAs) vs 'self' (My Self-Assessment Lead BA)
+  // Tab State: 'team' (Team Scorecards) vs 'self' (My Self-Assessment Lead BA)
   const [activeTab, setActiveTab] = useState('team');
 
   // Filters for Team Scorecards
@@ -69,6 +69,26 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
   const teamScorecards = useMemo(() => {
     return scorecards.filter(s => s.user_id !== currentUser?.id && s.employee_role !== 'TEAM_LEAD');
   }, [scorecards, currentUser]);
+
+  const directReportsSummary = useMemo(() => {
+    const employees = users.filter(u => u.role === 'EMPLOYEE');
+    if (employees.length > 0) {
+      return employees
+        .map(u => `${u.name} (${u.level || 'BA'} BA)`)
+        .join(', ');
+    }
+    return teamScorecards
+      .map(sc => `${sc.employee_name} (${sc.employee_level || 'BA'} BA)`)
+      .join(', ');
+  }, [users, teamScorecards]);
+
+  const cycleDirectReportNames = useMemo(() => {
+    if (teamScorecards.length === 0) return 'No scorecards in cycle';
+    return teamScorecards
+      .map(sc => (sc.employee_name || '').trim().split(/\s+/)[0])
+      .filter(Boolean)
+      .join(', ');
+  }, [teamScorecards]);
 
   const myScorecard = useMemo(() => {
     return scorecards.find(s => s.user_id === currentUser?.id || s.employee_role === 'TEAM_LEAD');
@@ -159,7 +179,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
                 </span>
               </div>
               <p className="text-xs text-[#354d51] mt-1">
-                Direct Reports: Yousef Ali (Senior BA), ALy Alaa (Junior BA), Rawan Mohamed (Junior BA) &bull; {selectedPeriod || 'Active'} Cycle
+                Direct Reports: {directReportsSummary || 'None assigned'} &bull; {selectedPeriod || 'Active'} Cycle
               </p>
             </div>
           </div>
@@ -204,11 +224,11 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Team Scorecards (3 BAs)</span>
+          <span>Team Scorecards</span>
           <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
             activeTab === 'team' ? 'bg-[#0b363b] text-[#abffae]' : 'bg-[#fafafa] text-[#354d51]'
           }`}>
-            {teamScorecards.length || 3}
+            {teamScorecards.length}
           </span>
         </button>
 
@@ -236,11 +256,11 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
         </button>
       </div>
 
-      {/* TAB 1: TEAM SCORECARDS (3 BAS) */}
+      {/* TAB 1: TEAM SCORECARDS */}
       {activeTab === 'team' && (
         <div className="space-y-6">
           
-          {/* Progress Cards for the 3 BAs */}
+          {/* Progress Cards for Direct Reports */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div 
               onClick={() => setStatusFilter('All')}
@@ -253,7 +273,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
                 <Users className="w-3.5 h-3.5 text-[#354d51]" />
               </div>
               <div className="text-2xl font-[475] text-[#032125] font-mono">{metrics.total}</div>
-              <div className="text-[11px] text-[#437278] mt-1">Yousef, ALy, Rawan</div>
+              <div className="text-[11px] text-[#437278] mt-1">{cycleDirectReportNames}</div>
             </div>
 
             <div 
@@ -418,7 +438,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
             </div>
           </div>
 
-          {/* 3 BAs Table */}
+          {/* Direct Reports Table */}
           <div className="bg-white border border-[#ebebeb] rounded-[2px] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm text-[#032125]">
