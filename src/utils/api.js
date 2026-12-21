@@ -37,15 +37,6 @@ export async function fetchPeriods() {
   return res.json();
 }
 
-export async function createKpiCycle(data) {
-  const res = await fetch(`${API_BASE}/scorecards/cycles`, {
-    method: 'POST',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(data),
-  });
-  return res.json();
-}
-
 export async function fetchScorecards(params = {}) {
   const filtered = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')

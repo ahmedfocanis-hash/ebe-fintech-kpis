@@ -16,6 +16,12 @@
     { "src": "/(.*)", "dest": "/dist/$1", "check": true },
     { "src": "/.*", "dest": "/dist/index.html" }
   ],
+  "crons": [
+    {
+      "path": "/api/cron/auto-cycle",
+      "schedule": "0 2 * * *"
+    }
+  ],
   "env": {
     "NODE_ENV": "production"
   }

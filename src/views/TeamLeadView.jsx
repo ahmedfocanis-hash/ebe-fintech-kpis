@@ -16,12 +16,11 @@ import {
   MessageSquare, 
   RotateCcw,
   UserCheck,
-  Lock,
-  CalendarPlus
+  Lock
 } from 'lucide-react';
 
-export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) {
-  const { currentUser, showToast, users, selectedPeriod, cycleRefreshKey, periods } = useAuth();
+export default function TeamLeadView({ onInspectScorecard }) {
+  const { currentUser, showToast, users, selectedPeriod, cycleRefreshKey, periods, nextCycle } = useAuth();
   const [scorecards, setScorecards] = useState([]);
   const [auditFeed, setAuditFeed] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -195,22 +194,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
         </div>
       </div>
 
-      {/* Missing team scorecards banner for selected period */}
-      {selectedPeriod && !loading && missingMembersInPeriod > 0 && onOpenCreateCycle && (
-        <div className="bg-[#eafde8] border border-[#abffae] rounded-[2px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs text-[#032125] font-[475]">
-            <strong>{missingMembersInPeriod}</strong> team member(s) do not have a scorecard in <strong>{selectedPeriod}</strong> yet. Existing scorecards remain untouched.
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenCreateCycle(selectedPeriod)}
-            className="rounded-full px-3.5 py-1.5 bg-[#032125] text-[#abffae] hover:bg-[#0b363b] text-xs font-[475] transition-colors flex items-center space-x-1.5 shrink-0 cursor-pointer"
-          >
-            <CalendarPlus className="w-3.5 h-3.5" />
-            <span>Add Missing {selectedPeriod} Scorecards</span>
-          </button>
-        </div>
-      )}
+      {/* Auto-cycle schedule note for missing members in historical cycle */}
 
       {/* TWO PILL TABS */}
       <div className="flex items-center space-x-2 border-b border-[#ebebeb] pb-3">
@@ -455,6 +439,22 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ebebeb]">
+                  {filteredScorecards.length === 0 && !loading && (
+                    <tr>
+                      <td colSpan={8} className="py-10 px-6 text-center text-xs text-[#437278]">
+                        {teamScorecards.length === 0 ? (
+                          <>
+                            No scorecards exist for <strong>{selectedPeriod || 'this cycle'}</strong> yet.
+                            {nextCycle?.period && (
+                              <> Next cycle (<strong>{nextCycle.period}</strong>) automatically opens on <strong>{nextCycle.opensAtLabel}</strong>.</>
+                            )}
+                          </>
+                        ) : (
+                          'No direct reports match your current filters.'
+                        )}
+                      </td>
+                    </tr>
+                  )}
                   {filteredScorecards.map((sc) => {
                     const selfScoreVal = Number(sc.self_composite_score || sc.self_score || 0);
                     const managerScoreVal = Number(sc.final_composite_score || sc.manager_score || 0);
@@ -612,10 +612,7 @@ export default function TeamLeadView({ onInspectScorecard, onOpenCreateCycle }) 
       {/* TAB 2: MY SELF-ASSESSMENT (LEAD BA) */}
       {activeTab === 'self' && (
         <div>
-          <EmployeeView 
-            targetUserId={currentUser?.id}
-            onOpenCreateCycle={onOpenCreateCycle}
-          />
+          <EmployeeView targetUserId={currentUser?.id} />
         </div>
       )}
 

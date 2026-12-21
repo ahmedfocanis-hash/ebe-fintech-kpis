@@ -6,7 +6,6 @@ import EmployeeView from './views/EmployeeView';
 import TeamLeadView from './views/TeamLeadView';
 import AuditorView from './views/AuditorView';
 import WeightMatrixModal from './components/WeightMatrixModal';
-import CreateCycleModal from './components/CreateCycleModal';
 import Toast from './components/Toast';
 import { ArrowLeft } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
@@ -15,13 +14,6 @@ function AppContent() {
   const { currentUser, loading } = useAuth();
   const [inspectUserId, setInspectUserId] = useState(null);
   const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
-  const [isCreateCycleModalOpen, setIsCreateCycleModalOpen] = useState(false);
-  const [createCycleInitialPeriod, setCreateCycleInitialPeriod] = useState('');
-
-  const openCreateCycle = (periodOverride) => {
-    setCreateCycleInitialPeriod(typeof periodOverride === 'string' ? periodOverride : '');
-    setIsCreateCycleModalOpen(true);
-  };
 
   // Clear inspectUserId when user changes
   useEffect(() => {
@@ -55,7 +47,6 @@ function AppContent() {
       {/* Global Header */}
       <Header
         onOpenWeightModal={() => setIsWeightModalOpen(true)}
-        onOpenCreateCycle={() => openCreateCycle('')}
       />
 
       {/* Breadcrumb if Team Lead or Auditor is inspecting a specific employee scorecard */}
@@ -82,39 +73,24 @@ function AppContent() {
       <main className="flex-1 pb-16">
         {/* If BA logs in, they see ONLY their personal KPI scorecard */}
         {currentUser.role === 'EMPLOYEE' && (
-          <EmployeeView 
-            targetUserId={currentUser.id}
-            onOpenCreateCycle={openCreateCycle}
-          />
+          <EmployeeView targetUserId={currentUser.id} />
         )}
 
         {/* If Team Lead (Ahmed Hashim) logs in */}
         {currentUser.role === 'TEAM_LEAD' && (
           inspectUserId ? (
-            <EmployeeView
-              targetUserId={inspectUserId}
-              onOpenCreateCycle={openCreateCycle}
-            />
+            <EmployeeView targetUserId={inspectUserId} />
           ) : (
-            <TeamLeadView 
-              onInspectScorecard={(uid) => setInspectUserId(uid)}
-              onOpenCreateCycle={openCreateCycle}
-            />
+            <TeamLeadView onInspectScorecard={(uid) => setInspectUserId(uid)} />
           )
         )}
 
         {/* If Executive Manager (Ahmed Nasser / Nour Asser) logs in */}
         {currentUser.role === 'EXECUTIVE_AUDITOR' && (
           inspectUserId ? (
-            <EmployeeView
-              targetUserId={inspectUserId}
-              onOpenCreateCycle={openCreateCycle}
-            />
+            <EmployeeView targetUserId={inspectUserId} />
           ) : (
-            <AuditorView 
-              onInspectScorecard={(uid) => setInspectUserId(uid)}
-              onOpenCreateCycle={openCreateCycle}
-            />
+            <AuditorView onInspectScorecard={(uid) => setInspectUserId(uid)} />
           )
         )}
       </main>
@@ -123,13 +99,6 @@ function AppContent() {
       <WeightMatrixModal
         isOpen={isWeightModalOpen}
         onClose={() => setIsWeightModalOpen(false)}
-      />
-
-      {/* Create New KPI Cycle Modal */}
-      <CreateCycleModal
-        isOpen={isCreateCycleModalOpen}
-        initialPeriod={createCycleInitialPeriod}
-        onClose={() => setIsCreateCycleModalOpen(false)}
       />
 
       {/* Global Toast */}

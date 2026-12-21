@@ -158,6 +158,15 @@ export async function initDatabase() {
       comment TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS kpi_cycles (
+      period TEXT PRIMARY KEY,
+      opens_at TEXT NOT NULL,
+      closes_at TEXT NOT NULL,
+      closes_at_override TEXT,
+      created_by TEXT DEFAULT 'system:auto',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
   `);
   console.log('[Database] Initialized tables successfully via LibSQL');
 

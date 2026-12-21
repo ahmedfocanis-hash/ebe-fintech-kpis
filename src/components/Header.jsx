@@ -6,17 +6,16 @@ import {
   Calculator, 
   Printer, 
   LogOut,
-  CalendarPlus,
+  CalendarClock,
   History
 } from 'lucide-react';
 
 export default function Header({ 
   onOpenWeightModal, 
-  onOpenCreateCycle,
   activeView, 
   setActiveView 
 }) {
-  const { currentUser, logout, periods, selectedPeriod, setSelectedPeriod } = useAuth();
+  const { currentUser, logout, periods, selectedPeriod, setSelectedPeriod, nextCycle } = useAuth();
 
   if (!currentUser) return null;
 
@@ -84,15 +83,18 @@ export default function Header({
             </div>
           )}
 
-          {/* Create New KPI Cycle Button (available to all team members) */}
-          <button
-            type="button"
-            onClick={onOpenCreateCycle}
-            className="rounded-full px-3.5 py-1.5 text-xs font-[475] bg-[#abffae] hover:bg-[#96f799] text-[#032125] border border-[#abffae] transition-all flex items-center space-x-1.5 cursor-pointer"
-          >
-            <CalendarPlus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">New KPI Cycle</span>
-          </button>
+          {/* Subtle Next Auto-Cycle Indicator */}
+          {nextCycle?.period && (
+            <div
+              title={`KPI cycles open automatically on the 1st of Mar, Jun, Sep, and Dec (Africa/Cairo). ${nextCycle.period} opens ${nextCycle.opensAtLabel} and closes ${nextCycle.closesAtLabel}.`}
+              className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-[#00191c] border border-[#0b363b] text-[11px] font-mono text-[#a1c2c6]"
+            >
+              <CalendarClock className="w-3.5 h-3.5 text-[#abffae] shrink-0" />
+              <span>
+                Next: {nextCycle.period} &bull; {nextCycle.opensAtLabel?.replace(/, \d{4}$/, '')}
+              </span>
+            </div>
+          )}
 
           {/* Scoring Rules Pill Button */}
           <button

@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
@@ -7,6 +8,14 @@ import { CATEGORIES, KPIS, CATEGORY_WEIGHTS } from './taxonomy.js';
 import { calculateScorecard } from './calculator.js';
 import { seedDatabase } from './seed.js';
 import { writeProductionLog } from './logger.js';
+import {
+  getCurrentScheduledCycle,
+  getCycleWindow,
+  getCycleMeta,
+  getCycleMetaMap,
+  ensureCurrentScheduledCycle,
+  formatCairoDate,
+} from './cycleScheduler.js';
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'ebe_fintech_kpi_jwt_secret_2026_prod';
@@ -88,6 +97,13 @@ router.post('/auth/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
+    // Trigger automatic quarterly cycle creation if a new scheduled cycle has opened (no-op before Q1 2027)
+    try {
+      await ensureCurrentScheduledCycle({ trigger: 'login' });
+    } catch (autoErr) {
+      console.warn('[AutoCycle] Login check warning:', autoErr.message);
+    }
+
     // Generate signed JWT token valid for 24 hours
     const tokenPayload = {
       id: user.id,
@@ -154,9 +170,51 @@ function computeNextPeriod(latestPeriod) {
   return `Q${q} ${year}`;
 }
 
-// GET /api/periods - List all existing KPI cycles with counts (history preserved)
+// Helper: safe constant-time Bearer token comparison for cron endpoint
+function isAuthorizedCronRequest(req) {
+  const expected = process.env.CRON_SECRET || '';
+  if (!expected) {
+    // Reject if CRON_SECRET is unset (never expose an unauthenticated cron trigger in prod or when configured)
+    return false;
+  }
+  const authHeader = String(req.headers['authorization'] || '');
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const provided = authHeader.slice(7).trim();
+  if (!provided) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// GET /api/cron/auto-cycle - Daily Vercel Cron trigger for automatic quarterly KPI cycle creation
+router.get('/cron/auto-cycle', async (req, res) => {
+  try {
+    if (!isAuthorizedCronRequest(req)) {
+      return res.status(401).json({ success: false, message: 'Unauthorized cron request' });
+    }
+    const result = await ensureCurrentScheduledCycle({ trigger: 'cron' });
+    req._transitionLogged = true;
+    writeProductionLog(
+      `Cron auto-cycle check for ${result.period}: activated=${result.activated}, created=${result.created.length}, skipped=${result.skipped.length}`,
+      req,
+      200
+    );
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/periods - List all existing KPI cycles with counts and window metadata (history preserved)
 router.get('/periods', authenticateToken, async (req, res) => {
   try {
+    try {
+      await ensureCurrentScheduledCycle({ trigger: 'periods' });
+    } catch (autoErr) {
+      console.warn('[AutoCycle] Periods check warning:', autoErr.message);
+    }
+
     const rows = await db.all(`
       SELECT
         s.period,
@@ -171,6 +229,10 @@ router.get('/periods', authenticateToken, async (req, res) => {
       GROUP BY s.period
     `);
 
+    const metaMap = await getCycleMetaMap();
+    const now = new Date();
+    const scheduled = getCurrentScheduledCycle(now);
+
     const periods = rows
       .map(r => ({
         period: r.period,
@@ -180,7 +242,8 @@ router.get('/periods', authenticateToken, async (req, res) => {
         reviewed_count: Number(r.reviewed_count) || 0,
         audited_count: Number(r.audited_count) || 0,
         needs_revision_count: Number(r.needs_revision_count) || 0,
-        latest_id: Number(r.latest_id) || 0
+        latest_id: Number(r.latest_id) || 0,
+        window: getCycleWindow(r.period, metaMap.get(String(r.period || '').trim().toUpperCase()), now)
       }))
       .sort(comparePeriodsDesc);
 
@@ -188,14 +251,22 @@ router.get('/periods', authenticateToken, async (req, res) => {
       SELECT user_id, period, id, status FROM scorecards ORDER BY id DESC
     `);
 
-    const defaultPeriod = periods.length > 0 ? periods[0].period : 'Q4 2026';
-    const suggestedNextPeriod = periods.length > 0 ? computeNextPeriod(periods[0].period) : 'Q4 2026';
+    const defaultPeriod = periods.length > 0 ? periods[0].period : scheduled.period;
+    const nextCycle = {
+      period: scheduled.nextCyclePeriod,
+      opensAt: scheduled.nextCycleOpensAt,
+      closesAt: scheduled.nextCycleClosesAt,
+      opensAtLabel: formatCairoDate(scheduled.nextCycleOpensAt),
+      closesAtLabel: formatCairoDate(scheduled.nextCycleClosesAt)
+    };
 
     res.json({
       success: true,
       periods,
       defaultPeriod,
-      suggestedNextPeriod,
+      suggestedNextPeriod: scheduled.nextCyclePeriod,
+      nextCycle,
+      currentScheduledCycle: scheduled,
       userPeriodMap: existingUserPeriods
     });
   } catch (err) {
@@ -218,168 +289,24 @@ function normalizeAndValidatePeriod(rawPeriod) {
   return { valid: true, period: collapsed };
 }
 
-// POST /api/scorecards/cycles - Create a new KPI cycle (idempotent, NEVER clears history)
+// POST /api/scorecards/cycles - Disabled: KPI cycles are created automatically on schedule
 router.post('/scorecards/cycles', authenticateToken, async (req, res) => {
-  try {
-    const rawPeriod = req.body?.period;
-    const requestedUserIds = req.body?.userIds;
-
-    const normalized = normalizeAndValidatePeriod(rawPeriod);
-    if (!normalized.valid) {
-      return res.status(400).json({
-        success: false,
-        message: normalized.message
-      });
-    }
-    const cleanPeriod = normalized.period;
-
-    // Fetch all eligible evaluated users (EMPLOYEE and TEAM_LEAD)
-    const eligibleUsers = await db.all(`
-      SELECT id, name, email, role, level
-      FROM users
-      WHERE role IN ('EMPLOYEE', 'TEAM_LEAD')
-      ORDER BY CASE role WHEN 'TEAM_LEAD' THEN 1 ELSE 2 END, id ASC
-    `);
-
-    let targetUsers = [];
-    if (req.user.role === 'EMPLOYEE') {
-      // Any employee can create their own scorecard for the new cycle
-      const selfUser = eligibleUsers.find(u => Number(u.id) === Number(req.user.id));
-      if (!selfUser) {
-        return res.status(403).json({ success: false, message: 'User account is not eligible for KPI scorecards.' });
-      }
-      targetUsers = [selfUser];
-    } else {
-      // Team Lead and Executive Auditors can create for all or selected evaluated members
-      if (Array.isArray(requestedUserIds) && requestedUserIds.length > 0) {
-        const idSet = new Set(requestedUserIds.map(id => Number(id)));
-        targetUsers = eligibleUsers.filter(u => idSet.has(Number(u.id)));
-      } else {
-        targetUsers = eligibleUsers;
-      }
-    }
-
-    if (targetUsers.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No eligible team members selected for this KPI cycle.'
-      });
-    }
-
-    // Load KPI definitions from DB (fallback to taxonomy if needed)
-    let kpiRows = await db.all(`SELECT id FROM kpis ORDER BY category_id ASC, order_idx ASC`);
-    if (!kpiRows || kpiRows.length === 0) {
-      kpiRows = KPIS.map(k => ({ id: k.id }));
-    }
-
-    const created = [];
-    const skipped = [];
-
-    for (const user of targetUsers) {
-      // Strict history-preservation guard: never overwrite or duplicate an existing (user_id, period)
-      const existing = await db.get(
-        `SELECT id, status FROM scorecards WHERE user_id = ? AND LOWER(TRIM(period)) = LOWER(TRIM(?)) LIMIT 1`,
-        [user.id, cleanPeriod]
-      );
-
-      if (existing) {
-        skipped.push({
-          user_id: user.id,
-          name: user.name,
-          scorecard_id: existing.id,
-          status: existing.status
-        });
-        continue;
-      }
-
-      let scRes;
-      try {
-        scRes = await db.run(
-          `INSERT INTO scorecards (
-            user_id, period, status, self_submitted_at, reviewed_at, audited_at, manager_id,
-            self_composite_score, final_composite_score, tier, overall_manager_notes
-          ) VALUES (?, ?, 'Draft', null, null, null, null, 0.00, 0.00, 'Pending', '')`,
-          [user.id, cleanPeriod]
-        );
-      } catch (insertErr) {
-        const isUniqueViolation =
-          insertErr?.code === 'SQLITE_CONSTRAINT' ||
-          insertErr?.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
-          /UNIQUE constraint failed/i.test(String(insertErr?.message || ''));
-
-        if (isUniqueViolation) {
-          const racedRow = await db.get(
-            `SELECT id, status FROM scorecards WHERE user_id = ? AND LOWER(TRIM(period)) = LOWER(TRIM(?)) LIMIT 1`,
-            [user.id, cleanPeriod]
-          );
-          skipped.push({
-            user_id: user.id,
-            name: user.name,
-            scorecard_id: racedRow?.id ?? null,
-            status: racedRow?.status ?? 'Draft'
-          });
-          continue;
-        }
-        throw insertErr;
-      }
-
-      const newScorecardId = Number(scRes.lastInsertRowid);
-
-      const itemStmts = kpiRows.map(kpi => ({
-        sql: `INSERT INTO scorecard_items (scorecard_id, kpi_id, self_score, manager_score, manager_notes, auditor_comment)
-              VALUES (?, ?, 0, 0, '', null)`,
-        args: [newScorecardId, kpi.id]
-      }));
-      await db.batch(itemStmts);
-
-      await db.run(
-        `INSERT INTO audit_logs (scorecard_id, author_id, author_name, action, comment, created_at)
-         VALUES (?, ?, ?, 'CYCLE_CREATED', ?, CURRENT_TIMESTAMP)`,
-        [
-          newScorecardId,
-          req.user.id,
-          req.user.name || 'Portal User',
-          `Initialized ${cleanPeriod} KPI scorecard with ${kpiRows.length} criteria. Previous cycles preserved as history.`
-        ]
-      );
-
-      created.push({
-        user_id: user.id,
-        name: user.name,
-        scorecard_id: newScorecardId,
-        period: cleanPeriod,
-        status: 'Draft'
-      });
-    }
-
-    req._transitionLogged = true;
-    writeProductionLog(
-      `KPI cycle '${cleanPeriod}' triggered by ${req.user.name}: ${created.length} created, ${skipped.length} skipped (history preserved)`,
-      req,
-      201
-    );
-
-    const alreadyExists = created.length === 0 && skipped.length > 0;
-    const message = alreadyExists
-      ? `${cleanPeriod} scorecards already exist for the selected member(s). Existing history was preserved.`
-      : `Created ${created.length} new ${cleanPeriod} scorecard(s)${skipped.length > 0 ? ` (${skipped.length} existing skipped)` : ''}. Previous cycles remain untouched.`;
-
-    res.status(alreadyExists ? 200 : 201).json({
-      success: true,
-      period: cleanPeriod,
-      created,
-      skipped,
-      alreadyExists,
-      message
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+  return res.status(403).json({
+    success: false,
+    code: 'MANUAL_CYCLE_DISABLED',
+    message: 'KPI cycles are created automatically on the 1st of March, June, September, and December.'
+  });
 });
 
 // GET /api/scorecards - List scorecards with RBAC filtering
 router.get('/scorecards', authenticateToken, async (req, res) => {
   try {
+    try {
+      await ensureCurrentScheduledCycle({ trigger: 'scorecards' });
+    } catch (autoErr) {
+      console.warn('[AutoCycle] Scorecards check warning:', autoErr.message);
+    }
+
     const { status, level, search, period } = req.query;
 
     const params = [];
@@ -438,7 +365,13 @@ router.get('/scorecards', authenticateToken, async (req, res) => {
 
     query += ` ORDER BY s.final_composite_score DESC, s.id ASC`;
 
-    const scorecards = await db.all(query, params);
+    const rawScorecards = await db.all(query, params);
+    const metaMap = await getCycleMetaMap();
+    const now = new Date();
+    const scorecards = rawScorecards.map(sc => ({
+      ...sc,
+      cycleWindow: getCycleWindow(sc.period, metaMap.get(String(sc.period || '').trim().toUpperCase()), now)
+    }));
     res.json({ success: true, scorecards });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -448,6 +381,12 @@ router.get('/scorecards', authenticateToken, async (req, res) => {
 // GET /api/scorecards/user/:userId - Get employee's active scorecard (optionally by period) with RBAC
 router.get('/scorecards/user/:userId', authenticateToken, async (req, res) => {
   try {
+    try {
+      await ensureCurrentScheduledCycle({ trigger: 'scorecard_user' });
+    } catch (autoErr) {
+      console.warn('[AutoCycle] User scorecard check warning:', autoErr.message);
+    }
+
     const targetUserId = Number(req.params.userId);
     const { period } = req.query;
 
@@ -518,10 +457,13 @@ router.get('/scorecards/user/:userId', authenticateToken, async (req, res) => {
       SELECT * FROM audit_logs WHERE scorecard_id = ? ORDER BY created_at ASC
     `, [scorecard.id]);
 
+    const cycleWindow = getCycleWindow(scorecard.period, await getCycleMeta(scorecard.period));
+
     res.json({
       success: true,
       scorecard: {
         ...scorecard,
+        cycleWindow,
         items,
         calculations,
         selfCalculations,
@@ -589,10 +531,13 @@ router.get('/scorecards/:id', authenticateToken, async (req, res) => {
       SELECT * FROM audit_logs WHERE scorecard_id = ? ORDER BY created_at ASC
     `, [scorecard.id]);
 
+    const cycleWindow = getCycleWindow(scorecard.period, await getCycleMeta(scorecard.period));
+
     res.json({
       success: true,
       scorecard: {
         ...scorecard,
+        cycleWindow,
         items,
         calculations,
         selfCalculations,
@@ -629,6 +574,17 @@ router.put('/scorecards/:id/self-ratings', authenticateToken, async (req, res) =
 
     if (scorecard.status === 'Reviewed' || scorecard.status === 'Audited') {
       return res.status(400).json({ success: false, message: 'Cannot modify self-ratings after manager review is finalized.' });
+    }
+
+    const cycleWindow = getCycleWindow(scorecard.period, await getCycleMeta(scorecard.period));
+    if (cycleWindow.enforceDeadline && cycleWindow.isPastDeadline && scorecard.status === 'Draft') {
+      return res.status(403).json({
+        success: false,
+        code: 'CYCLE_CLOSED',
+        period: scorecard.period,
+        closesAt: cycleWindow.closesAt,
+        message: `The 20-day self-evaluation window for ${scorecard.period} closed on ${cycleWindow.closesAtLabel} (Africa/Cairo).`
+      });
     }
 
     if (items && Array.isArray(items) && items.length > 0) {
@@ -680,6 +636,17 @@ router.post('/scorecards/:id/submit', authenticateToken, async (req, res) => {
     // RBAC: User must own the scorecard
     if (req.user.id !== scorecard.user_id) {
       return res.status(403).json({ success: false, message: 'Forbidden: You can only submit your own scorecard' });
+    }
+
+    const cycleWindow = getCycleWindow(scorecard.period, await getCycleMeta(scorecard.period));
+    if (cycleWindow.enforceDeadline && cycleWindow.isPastDeadline && scorecard.status === 'Draft') {
+      return res.status(403).json({
+        success: false,
+        code: 'CYCLE_CLOSED',
+        period: scorecard.period,
+        closesAt: cycleWindow.closesAt,
+        message: `The 20-day self-evaluation window for ${scorecard.period} closed on ${cycleWindow.closesAtLabel} (Africa/Cairo).`
+      });
     }
 
     // Save any pending items first if provided

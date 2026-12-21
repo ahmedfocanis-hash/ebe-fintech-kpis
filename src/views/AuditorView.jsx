@@ -19,8 +19,8 @@ import {
   FileText 
 } from 'lucide-react';
 
-export default function AuditorView({ onInspectScorecard, onOpenCreateCycle }) {
-  const { currentUser, showToast, selectedPeriod, cycleRefreshKey } = useAuth();
+export default function AuditorView({ onInspectScorecard }) {
+  const { currentUser, showToast, selectedPeriod, cycleRefreshKey, nextCycle } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedScorecardId, setSelectedScorecardId] = useState(null);
@@ -232,6 +232,22 @@ export default function AuditorView({ onInspectScorecard, onOpenCreateCycle }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ebebeb]">
+              {filteredLeaderboard.length === 0 && !loading && (
+                <tr>
+                  <td colSpan={9} className="py-10 px-6 text-center text-xs text-[#354d51]">
+                    {leaderboard.length === 0 ? (
+                      <>
+                        No scorecards exist for <strong>{selectedPeriod || 'this cycle'}</strong> yet.
+                        {nextCycle?.period && (
+                          <> Next cycle (<strong>{nextCycle.period}</strong>) automatically opens on <strong>{nextCycle.opensAtLabel}</strong>.</>
+                        )}
+                      </>
+                    ) : (
+                      'No analysts match your current filters.'
+                    )}
+                  </td>
+                </tr>
+              )}
               {filteredLeaderboard.map((item, idx) => {
                 const isTop = item.tier === 'Top Performer';
                 const isSolid = item.tier === 'Solid Contributor';

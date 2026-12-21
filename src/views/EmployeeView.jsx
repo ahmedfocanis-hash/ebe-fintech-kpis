@@ -16,12 +16,13 @@ import {
   ChevronDown, 
   ChevronUp, 
   AlertCircle,
-  CalendarPlus,
+  CalendarClock,
+  Lock,
   History
 } from 'lucide-react';
 
-export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateCycle }) {
-  const { currentUser, showToast, users, selectedPeriod, periods, setSelectedPeriod, cycleRefreshKey } = useAuth();
+export default function EmployeeView({ targetUserId, onSwitchView }) {
+  const { currentUser, showToast, users, selectedPeriod, periods, setSelectedPeriod, nextCycle, cycleRefreshKey } = useAuth();
 
   const effectiveUserId = useMemo(() => {
     if (targetUserId) return Number(targetUserId);
@@ -74,7 +75,24 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
     loadScorecard();
   }, [effectiveUserId, selectedPeriod, cycleRefreshKey]);
 
-  const isReadOnly = scorecard?.status === 'Submitted' || scorecard?.status === 'Reviewed' || scorecard?.status === 'Audited' || scorecard?.status === 'Needs Revision';
+  const activeWindow = useMemo(() => {
+    if (!scorecard) return null;
+    if (scorecard.cycleWindow) return scorecard.cycleWindow;
+    return periods.find(p => p.period === scorecard.period)?.window || null;
+  }, [scorecard, periods]);
+
+  const isWindowClosed = Boolean(
+    activeWindow?.enforceDeadline &&
+    activeWindow?.isPastDeadline &&
+    scorecard?.status === 'Draft'
+  );
+
+  const isReadOnly =
+    scorecard?.status === 'Submitted' ||
+    scorecard?.status === 'Reviewed' ||
+    scorecard?.status === 'Audited' ||
+    scorecard?.status === 'Needs Revision' ||
+    isWindowClosed;
 
   const handleScoreChange = (kpiId, score) => {
     if (isReadOnly) return;
@@ -208,9 +226,6 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
   }
 
   if (!scorecard) {
-    const canCreateThis = onOpenCreateCycle && (
-      currentUser?.role !== 'EMPLOYEE' || Number(currentUser?.id) === Number(effectiveUserId)
-    );
     const fallbackPeriod = periods.find(p => p.period !== selectedPeriod)?.period;
 
     return (
@@ -220,25 +235,20 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
         </div>
         <div>
           <h3 className="text-sm font-[475] text-[#032125]">
-            {selectedPeriod ? `No ${selectedPeriod} Scorecard Yet` : 'No Active Scorecard'}
+            {selectedPeriod ? `No ${selectedPeriod} Scorecard` : 'No Active Scorecard'}
           </h3>
           <p className="text-[#354d51] text-xs mt-1 leading-relaxed">
             {selectedPeriod
-              ? `This member does not have a KPI scorecard for ${selectedPeriod} yet. Previous cycles remain preserved in history.`
+              ? `No KPI scorecard exists for ${selectedPeriod}. New cycles open automatically on the 1st of March, June, September, and December (Africa/Cairo).`
               : `Scorecard record could not be loaded for user ID ${effectiveUserId || 'unknown'}.`}
           </p>
+          {nextCycle?.period && (
+            <p className="text-[11px] text-[#437278] font-mono mt-2">
+              Next automatic cycle: {nextCycle.period} (opens {nextCycle.opensAtLabel})
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-          {canCreateThis && (
-            <button
-              type="button"
-              onClick={() => onOpenCreateCycle(selectedPeriod || '')}
-              className="px-4 py-2 rounded-full bg-[#abffae] text-[#032125] border border-[#0b363b] text-xs font-[475] hover:bg-[#96f799] transition-all flex items-center space-x-1.5 cursor-pointer"
-            >
-              <CalendarPlus className="w-3.5 h-3.5" />
-              <span>Create {selectedPeriod || 'New'} Scorecard</span>
-            </button>
-          )}
           {fallbackPeriod && (
             <button
               type="button"
@@ -268,6 +278,32 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-32">
       
+      {/* 20-Day Self-Evaluation Window Banner */}
+      {isWindowClosed && (
+        <div className="bg-[#fdf0e9] border border-[#863d1c]/40 rounded-[2px] px-4 py-3 flex items-center justify-between text-xs text-[#863d1c]">
+          <div className="flex items-center space-x-2">
+            <Lock className="w-4 h-4 shrink-0" />
+            <span>
+              <strong>Submission window closed on {activeWindow.closesAtLabel}</strong> (Africa/Cairo). Draft self-evaluations for <strong>{scorecard.period}</strong> can no longer be edited or submitted.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!isWindowClosed && scorecard.status === 'Draft' && activeWindow?.enforceDeadline && activeWindow?.isSubmissionOpen && (
+        <div className="bg-[#eafde8] border border-[#abffae] rounded-[2px] px-4 py-2.5 flex items-center justify-between text-xs text-[#032125]">
+          <div className="flex items-center space-x-2">
+            <CalendarClock className="w-4 h-4 shrink-0" />
+            <span>
+              Self-evaluation window for <strong>{scorecard.period}</strong> closes on <strong>{activeWindow.closesAtLabel}</strong> (Africa/Cairo).
+            </span>
+          </div>
+          <span className="font-mono font-[475] px-2 py-0.5 rounded-[2px] bg-white border border-[#abffae] shrink-0">
+            {activeWindow.daysRemaining} {activeWindow.daysRemaining === 1 ? 'day' : 'days'} left to submit
+          </span>
+        </div>
+      )}
+
       {/* Historical Cycle Indicator Banner */}
       {isHistoricalCycle && (
         <div className="bg-[#e2f4ff] border border-[#a1c2c6] rounded-[2px] px-4 py-2.5 flex items-center justify-between text-xs text-[#123a88]">
@@ -679,7 +715,7 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
       </div>
 
       {/* Floating / Sticky Action Footer */}
-      {!isReadOnly && (
+      {(!isReadOnly || isWindowClosed) && (
         <div className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#ebebeb] p-4 no-print">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
             
@@ -708,22 +744,24 @@ export default function EmployeeView({ targetUserId, onSwitchView, onOpenCreateC
               <button
                 type="button"
                 onClick={handleSaveDraft}
-                disabled={saving}
-                className="flex-1 sm:flex-none px-4 py-2 rounded-full bg-white hover:bg-[#fafafa] text-[#032125] text-xs font-[475] border border-[#ebebeb] transition-colors flex items-center justify-center space-x-2 cursor-pointer"
+                disabled={saving || isWindowClosed}
+                className="flex-1 sm:flex-none px-4 py-2 rounded-full bg-white hover:bg-[#fafafa] text-[#032125] text-xs font-[475] border border-[#ebebeb] transition-colors flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Save className="w-3.5 h-3.5 text-[#437278]" />
-                <span>{saving ? 'Saving...' : 'Save Draft'}</span>
+                <span>{isWindowClosed ? 'Window Closed' : (saving ? 'Saving...' : 'Save Draft')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleSubmitForReview}
-                disabled={submitting}
-                className="flex-1 sm:flex-none px-6 py-2 rounded-full bg-[#abffae] hover:bg-[#96f799] text-[#032125] text-xs font-[475] transition-all flex items-center justify-center space-x-2 border border-[#abffae] focus-glow cursor-pointer"
+                disabled={submitting || isWindowClosed}
+                className="flex-1 sm:flex-none px-6 py-2 rounded-full bg-[#abffae] hover:bg-[#96f799] text-[#032125] text-xs font-[475] transition-all flex items-center justify-center space-x-2 border border-[#abffae] focus-glow cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <Send className="w-3.5 h-3.5" />
+                {isWindowClosed ? <Lock className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
                 <span>
-                  {submitting
+                  {isWindowClosed
+                    ? `Closed ${activeWindow?.closesAtLabel || ''}`
+                    : submitting
                     ? 'Submitting...'
                     : (scorecard.employee_role === 'TEAM_LEAD' || scorecard.employee_level === 'Lead' || currentUser?.role === 'TEAM_LEAD')
                       ? 'Submit My Evaluation to Executive Management'

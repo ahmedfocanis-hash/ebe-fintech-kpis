@@ -16,7 +16,9 @@ export function AuthProvider({ children }) {
   // KPI Cycle / Period state (preserves history across quarters)
   const [periods, setPeriods] = useState([]);
   const [selectedPeriod, setSelectedPeriod] = useState('');
-  const [suggestedNextPeriod, setSuggestedNextPeriod] = useState('Q4 2026');
+  const [suggestedNextPeriod, setSuggestedNextPeriod] = useState('Q1 2027');
+  const [nextCycle, setNextCycle] = useState(null);
+  const [currentScheduledCycle, setCurrentScheduledCycle] = useState(null);
   const [userPeriodMap, setUserPeriodMap] = useState([]);
   const [cycleRefreshKey, setCycleRefreshKey] = useState(0);
 
@@ -53,7 +55,9 @@ export function AuthProvider({ children }) {
       const data = await fetchPeriods();
       if (data.success) {
         setPeriods(data.periods || []);
-        setSuggestedNextPeriod(data.suggestedNextPeriod || 'Q4 2026');
+        setSuggestedNextPeriod(data.suggestedNextPeriod || 'Q1 2027');
+        setNextCycle(data.nextCycle || null);
+        setCurrentScheduledCycle(data.currentScheduledCycle || null);
         setUserPeriodMap(data.userPeriodMap || []);
         setSelectedPeriod(prev => {
           if (preferPeriod) return preferPeriod;
@@ -81,6 +85,8 @@ export function AuthProvider({ children }) {
       setUsers([]);
       setPeriods([]);
       setSelectedPeriod('');
+      setNextCycle(null);
+      setCurrentScheduledCycle(null);
       setUserPeriodMap([]);
       setLoading(false);
     }
@@ -125,6 +131,8 @@ export function AuthProvider({ children }) {
       selectedPeriod,
       setSelectedPeriod,
       suggestedNextPeriod,
+      nextCycle,
+      currentScheduledCycle,
       userPeriodMap,
       refreshPeriods,
       cycleRefreshKey,
