@@ -204,6 +204,24 @@ export default function GradeModal({ scorecardId, isOpen, onClose, onUpdated }) 
                     {scorecard.employee_name} ({scorecard.employee_level} BA)
                   </span>
                 )}
+                {scorecard?.previousPeriod && (
+                  <span
+                    className="text-[11px] font-mono px-2 py-0.5 rounded-[2px] bg-[#fafafa] text-[#354d51] border border-[#ebebeb]"
+                    title={
+                      scorecard.previousScorecard
+                        ? `${scorecard.previousPeriod} • ${scorecard.previousScorecard.tier || scorecard.previousScorecard.status}`
+                        : `No ${scorecard.previousPeriod} scorecard on record`
+                    }
+                  >
+                    {!scorecard.previousScorecard
+                      ? `No ${scorecard.previousPeriod} record`
+                      : Number(scorecard.previousScorecard.final_composite_score) > 0
+                      ? `${scorecard.previousPeriod}: ${Number(scorecard.previousScorecard.final_composite_score).toFixed(2)} Official (Self ${Number(scorecard.previousScorecard.self_composite_score || 0).toFixed(2)})`
+                      : Number(scorecard.previousScorecard.self_composite_score) > 0
+                      ? `${scorecard.previousPeriod}: Pending (Self ${Number(scorecard.previousScorecard.self_composite_score).toFixed(2)})`
+                      : `${scorecard.previousPeriod}: Pending`}
+                  </span>
+                )}
                 {scorecard?.status === 'Needs Revision' && (
                   <span className="text-xs px-2 py-0.5 rounded-[2px] bg-[#fdf0e9] text-[#863d1c] font-semibold border border-[#863d1c]">
                     Revision Requested

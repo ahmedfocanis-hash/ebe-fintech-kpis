@@ -152,6 +152,63 @@ function comparePeriodsDesc(a, b) {
   return String(kb.label).localeCompare(String(ka.label));
 }
 
+async function getDistinctPeriodsSortedDesc() {
+  const rows = await db.all(
+    `SELECT DISTINCT period FROM scorecards WHERE period IS NOT NULL AND TRIM(period) != ''`
+  );
+  const seen = new Set();
+  const unique = [];
+  for (const row of rows) {
+    const label = String(row.period).trim();
+    const key = label.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(label);
+    }
+  }
+  return unique.sort(comparePeriodsDesc);
+}
+
+function findPreviousPeriod(allPeriods, currentPeriod) {
+  if (!currentPeriod || currentPeriod === 'All' || !Array.isArray(allPeriods) || allPeriods.length === 0) {
+    return null;
+  }
+  const sorted = [...allPeriods].sort(comparePeriodsDesc);
+  const target = String(currentPeriod).trim().toLowerCase();
+  const idx = sorted.findIndex(p => String(p).trim().toLowerCase() === target);
+  if (idx === -1 || idx + 1 >= sorted.length) return null;
+  return sorted[idx + 1];
+}
+
+async function loadScorecardsByPeriodMap(period) {
+  const map = new Map();
+  if (!period) return map;
+  const rows = await db.all(
+    `SELECT id, user_id, period, status,
+            COALESCE(self_composite_score, 0.0) as self_composite_score,
+            COALESCE(final_composite_score, 0.0) as final_composite_score,
+            COALESCE(tier, 'Pending') as tier
+     FROM scorecards
+     WHERE LOWER(TRIM(period)) = LOWER(TRIM(?))
+     ORDER BY id DESC`,
+    [period]
+  );
+  for (const row of rows) {
+    const uid = Number(row.user_id);
+    if (!map.has(uid)) {
+      map.set(uid, {
+        id: Number(row.id),
+        period: row.period,
+        status: row.status,
+        self_composite_score: Number(row.self_composite_score) || 0,
+        final_composite_score: Number(row.final_composite_score) || 0,
+        tier: row.tier,
+      });
+    }
+  }
+  return map;
+}
+
 function computeNextPeriod(latestPeriod) {
   const match = String(latestPeriod || '').trim().match(/^Q([1-4])\s*(\d{4})$/i);
   if (!match) {
@@ -367,12 +424,17 @@ router.get('/scorecards', authenticateToken, async (req, res) => {
 
     const rawScorecards = await db.all(query, params);
     const metaMap = await getCycleMetaMap();
+    const allPeriods = await getDistinctPeriodsSortedDesc();
+    const effectivePeriod = period && period !== 'All' ? period : (allPeriods[0] || null);
+    const previousPeriod = findPreviousPeriod(allPeriods, effectivePeriod);
+    const prevMap = await loadScorecardsByPeriodMap(previousPeriod);
     const now = new Date();
     const scorecards = rawScorecards.map(sc => ({
       ...sc,
+      previousScorecard: prevMap.get(Number(sc.user_id)) || null,
       cycleWindow: getCycleWindow(sc.period, metaMap.get(String(sc.period || '').trim().toUpperCase()), now)
     }));
-    res.json({ success: true, scorecards });
+    res.json({ success: true, previousPeriod, scorecards });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -532,12 +594,18 @@ router.get('/scorecards/:id', authenticateToken, async (req, res) => {
     `, [scorecard.id]);
 
     const cycleWindow = getCycleWindow(scorecard.period, await getCycleMeta(scorecard.period));
+    const allPeriods = await getDistinctPeriodsSortedDesc();
+    const previousPeriod = findPreviousPeriod(allPeriods, scorecard.period);
+    const prevMap = await loadScorecardsByPeriodMap(previousPeriod);
+    const previousScorecard = prevMap.get(Number(scorecard.user_id)) || null;
 
     res.json({
       success: true,
       scorecard: {
         ...scorecard,
         cycleWindow,
+        previousPeriod,
+        previousScorecard,
         items,
         calculations,
         selfCalculations,
@@ -1031,7 +1099,7 @@ router.get('/analytics/leaderboard', authenticateToken, async (req, res) => {
     }
     latestSubquery += ` GROUP BY user_id`;
 
-    const scorecards = await db.all(`
+    const rawLeaderboard = await db.all(`
       SELECT 
         s.id, s.user_id, s.period, s.status, s.self_submitted_at, s.reviewed_at, s.audited_at,
         COALESCE(s.self_composite_score, 0.0) as self_composite_score,
@@ -1044,6 +1112,15 @@ router.get('/analytics/leaderboard', authenticateToken, async (req, res) => {
       WHERE s.id IN (${latestSubquery})
       ORDER BY s.final_composite_score DESC, s.self_composite_score DESC
     `, params);
+
+    const allPeriods = await getDistinctPeriodsSortedDesc();
+    const effectivePeriod = period && period !== 'All' ? period : (allPeriods[0] || null);
+    const previousPeriod = findPreviousPeriod(allPeriods, effectivePeriod);
+    const prevMap = await loadScorecardsByPeriodMap(previousPeriod);
+    const scorecards = rawLeaderboard.map(s => ({
+      ...s,
+      previousScorecard: prevMap.get(Number(s.user_id)) || null
+    }));
 
     const counts = {
       total: scorecards.length,
@@ -1066,6 +1143,7 @@ router.get('/analytics/leaderboard', authenticateToken, async (req, res) => {
 
     res.json({
       success: true,
+      previousPeriod,
       counts,
       tiers,
       teamAverageScore: avgScore,

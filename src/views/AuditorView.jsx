@@ -50,6 +50,7 @@ export default function AuditorView({ onInspectScorecard }) {
   }, [selectedPeriod, cycleRefreshKey]);
 
   const leaderboard = data?.leaderboard || [];
+  const previousPeriod = data?.previousPeriod || null;
 
   const filteredLeaderboard = useMemo(() => {
     return leaderboard.filter(item => {
@@ -224,6 +225,14 @@ export default function AuditorView({ onInspectScorecard }) {
                 <th className="py-3 px-6">Business Analyst</th>
                 <th className="py-3 px-4">Level</th>
                 <th className="py-3 px-4 text-center">Final Score</th>
+                <th className="py-3 px-4 text-center">
+                  <div>Last Qtr</div>
+                  {previousPeriod && (
+                    <div className="text-[10px] font-mono font-normal text-[#437278] normal-case tracking-normal">
+                      {previousPeriod}
+                    </div>
+                  )}
+                </th>
                 <th className="py-3 px-4 text-center">Self Score</th>
                 <th className="py-3 px-4 text-center">Performance Tier</th>
                 <th className="py-3 px-4">HR Action</th>
@@ -234,7 +243,7 @@ export default function AuditorView({ onInspectScorecard }) {
             <tbody className="divide-y divide-[#ebebeb]">
               {filteredLeaderboard.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={9} className="py-10 px-6 text-center text-xs text-[#354d51]">
+                  <td colSpan={10} className="py-10 px-6 text-center text-xs text-[#354d51]">
                     {leaderboard.length === 0 ? (
                       <>
                         No scorecards exist for <strong>{selectedPeriod || 'this cycle'}</strong> yet.
@@ -252,6 +261,12 @@ export default function AuditorView({ onInspectScorecard }) {
                 const isTop = item.tier === 'Top Performer';
                 const isSolid = item.tier === 'Solid Contributor';
                 const isPip = item.tier === 'Needs Improvement';
+                const prevSc = item.previousScorecard || null;
+                const prevFinal = Number(prevSc?.final_composite_score || 0);
+                const prevSelf = Number(prevSc?.self_composite_score || 0);
+                const qoqDelta = (item.final_composite_score > 0 && prevFinal > 0)
+                  ? (Number(item.final_composite_score) - prevFinal)
+                  : null;
 
                 return (
                   <tr key={item.id} className="hover:bg-[#fafafa] transition-colors">
@@ -308,11 +323,60 @@ export default function AuditorView({ onInspectScorecard }) {
                     {/* Final Composite Score */}
                     <td className="py-3.5 px-4 text-center font-mono">
                       {item.final_composite_score > 0 ? (
-                        <span className="text-base font-[475] text-[#032125]">
-                          {item.final_composite_score.toFixed(2)}
-                        </span>
+                        <div className="flex flex-col items-center leading-tight gap-0.5">
+                          <span className="text-base font-[475] text-[#032125]">
+                            {item.final_composite_score.toFixed(2)}
+                          </span>
+                          {qoqDelta !== null && (
+                            <span
+                              title={`Change vs ${prevSc.period} official score (${prevFinal.toFixed(2)})`}
+                              className={`px-1 py-0.2 rounded-[2px] text-[10px] font-[475] ${
+                                qoqDelta > 0
+                                  ? 'bg-[#eafde8] text-[#032125]'
+                                  : qoqDelta < 0
+                                  ? 'bg-[#fdf0e9] text-[#863d1c]'
+                                  : 'bg-[#fafafa] text-[#437278]'
+                              }`}
+                            >
+                              {qoqDelta > 0 ? `+${qoqDelta.toFixed(2)}` : qoqDelta.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-[#354d51] text-xs italic">Pending</span>
+                      )}
+                    </td>
+
+                    {/* Last Quarter Score */}
+                    <td className="py-3.5 px-4 text-center font-mono">
+                      {!previousPeriod ? (
+                        <span className="text-[#437278] text-xs">—</span>
+                      ) : !prevSc ? (
+                        <div
+                          title={`No ${previousPeriod} scorecard`}
+                          className="flex flex-col items-center leading-tight"
+                        >
+                          <span className="text-[#437278] text-xs">—</span>
+                          <span className="text-[10px] font-sans text-[#437278]">New</span>
+                        </div>
+                      ) : prevFinal > 0 ? (
+                        <div
+                          title={`${prevSc.period} • ${prevSc.tier || prevSc.status}`}
+                          className="flex flex-col items-center leading-tight"
+                        >
+                          <span className="font-bold text-[#032125] text-sm">{prevFinal.toFixed(2)}</span>
+                          <span className="text-[10px] text-[#437278]">Self {prevSelf.toFixed(2)}</span>
+                        </div>
+                      ) : (
+                        <div
+                          title={`${prevSc.period} • ${prevSc.tier || prevSc.status}`}
+                          className="flex flex-col items-center leading-tight"
+                        >
+                          <span className="text-[#437278] text-xs">Pending</span>
+                          <span className="text-[10px] text-[#437278]">
+                            {prevSelf > 0 ? `Self ${prevSelf.toFixed(2)}` : '-'}
+                          </span>
+                        </div>
                       )}
                     </td>
 

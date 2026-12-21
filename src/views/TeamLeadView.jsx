@@ -22,6 +22,7 @@ import {
 export default function TeamLeadView({ onInspectScorecard }) {
   const { currentUser, showToast, users, selectedPeriod, cycleRefreshKey, periods, nextCycle } = useAuth();
   const [scorecards, setScorecards] = useState([]);
+  const [previousPeriod, setPreviousPeriod] = useState(null);
   const [auditFeed, setAuditFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedScorecardId, setSelectedScorecardId] = useState(null);
@@ -44,6 +45,7 @@ export default function TeamLeadView({ onInspectScorecard }) {
       ]);
       if (scData.success) {
         setScorecards(scData.scorecards);
+        setPreviousPeriod(scData.previousPeriod || null);
       }
       if (feedData.success) {
         setAuditFeed(feedData.feed);
@@ -431,6 +433,14 @@ export default function TeamLeadView({ onInspectScorecard }) {
                     <th className="py-3 px-5">Direct Report</th>
                     <th className="py-3 px-4">Level</th>
                     <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-center">
+                      <div>Last Qtr</div>
+                      {previousPeriod && (
+                        <div className="text-[10px] font-mono font-normal text-[#437278] normal-case tracking-normal">
+                          {previousPeriod}
+                        </div>
+                      )}
+                    </th>
                     <th className="py-3 px-4 text-center">Self Score</th>
                     <th className="py-3 px-4 text-center">Lead Score</th>
                     <th className="py-3 px-4 text-center">Variance</th>
@@ -441,7 +451,7 @@ export default function TeamLeadView({ onInspectScorecard }) {
                 <tbody className="divide-y divide-[#ebebeb]">
                   {filteredScorecards.length === 0 && !loading && (
                     <tr>
-                      <td colSpan={8} className="py-10 px-6 text-center text-xs text-[#437278]">
+                      <td colSpan={9} className="py-10 px-6 text-center text-xs text-[#437278]">
                         {teamScorecards.length === 0 ? (
                           <>
                             No scorecards exist for <strong>{selectedPeriod || 'this cycle'}</strong> yet.
@@ -460,6 +470,12 @@ export default function TeamLeadView({ onInspectScorecard }) {
                     const managerScoreVal = Number(sc.final_composite_score || sc.manager_score || 0);
                     const delta = (managerScoreVal > 0 && selfScoreVal > 0)
                       ? (managerScoreVal - selfScoreVal).toFixed(1)
+                      : null;
+                    const prevSc = sc.previousScorecard || null;
+                    const prevFinal = Number(prevSc?.final_composite_score || 0);
+                    const prevSelf = Number(prevSc?.self_composite_score || 0);
+                    const qoqDelta = (managerScoreVal > 0 && prevFinal > 0)
+                      ? (managerScoreVal - prevFinal)
                       : null;
 
                     return (
@@ -501,6 +517,39 @@ export default function TeamLeadView({ onInspectScorecard }) {
                           {getStatusBadge(sc.status)}
                         </td>
 
+                        {/* Last Quarter Score */}
+                        <td className="py-3.5 px-4 text-center font-mono">
+                          {!previousPeriod ? (
+                            <span className="text-[#437278] text-xs">—</span>
+                          ) : !prevSc ? (
+                            <div
+                              title={`No ${previousPeriod} scorecard`}
+                              className="flex flex-col items-center leading-tight"
+                            >
+                              <span className="text-[#437278] text-xs">—</span>
+                              <span className="text-[10px] font-sans text-[#437278]">New</span>
+                            </div>
+                          ) : prevFinal > 0 ? (
+                            <div
+                              title={`${prevSc.period} • ${prevSc.tier || prevSc.status}`}
+                              className="flex flex-col items-center leading-tight"
+                            >
+                              <span className="font-bold text-[#032125] text-sm">{prevFinal.toFixed(2)}</span>
+                              <span className="text-[10px] text-[#437278]">Self {prevSelf.toFixed(2)}</span>
+                            </div>
+                          ) : (
+                            <div
+                              title={`${prevSc.period} • ${prevSc.tier || prevSc.status}`}
+                              className="flex flex-col items-center leading-tight"
+                            >
+                              <span className="text-[#437278] text-xs">Pending</span>
+                              <span className="text-[10px] text-[#437278]">
+                                {prevSelf > 0 ? `Self ${prevSelf.toFixed(2)}` : '-'}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+
                         {/* Self Score */}
                         <td className="py-3.5 px-4 text-center font-mono font-[475] text-[#032125]">
                           {selfScoreVal > 0 ? (
@@ -513,7 +562,23 @@ export default function TeamLeadView({ onInspectScorecard }) {
                         {/* Manager Final */}
                         <td className="py-3.5 px-4 text-center font-mono font-[475] text-[#032125]">
                           {sc.final_composite_score > 0 ? (
-                            <span className="font-bold">{sc.final_composite_score.toFixed(2)}</span>
+                            <div className="flex flex-col items-center leading-tight gap-0.5">
+                              <span className="font-bold">{sc.final_composite_score.toFixed(2)}</span>
+                              {qoqDelta !== null && (
+                                <span
+                                  title={`Change vs ${prevSc.period} official score (${prevFinal.toFixed(2)})`}
+                                  className={`px-1 py-0.2 rounded-[2px] text-[10px] font-[475] ${
+                                    qoqDelta > 0
+                                      ? 'bg-[#eafde8] text-[#032125]'
+                                      : qoqDelta < 0
+                                      ? 'bg-[#fdf0e9] text-[#863d1c]'
+                                      : 'bg-[#fafafa] text-[#437278]'
+                                  }`}
+                                >
+                                  {qoqDelta > 0 ? `+${qoqDelta.toFixed(2)}` : qoqDelta.toFixed(2)}
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-[#437278] text-xs">Pending</span>
                           )}
