@@ -175,8 +175,13 @@ export default function AuditDrawer({ scorecardId, isOpen, onClose, onUpdated })
               </div>
             )}
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-[475] text-white">Executive Audit & Governance Panel</h2>
+                {scorecard?.period && (
+                  <span className="px-2 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#00191c] text-[#abffae] border border-[#abffae]/40">
+                    {scorecard.period}
+                  </span>
+                )}
                 {isAhmedHashim && (
                   <span className="px-2 py-0.5 rounded-[2px] text-xs font-[475] bg-[#0b363b] text-[#abffae] border border-[#0b363b]">
                     Team Lead BA Scorecard

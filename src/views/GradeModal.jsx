@@ -192,8 +192,13 @@ export default function GradeModal({ scorecardId, isOpen, onClose, onUpdated }) 
               <Award className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-[475] text-[#032125]">Manager Evaluation & Review</h2>
+                {scorecard?.period && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-[2px] bg-[#032125] text-[#abffae] border border-[#0b363b]">
+                    {scorecard.period}
+                  </span>
+                )}
                 {scorecard && (
                   <span className="text-xs px-2 py-0.5 rounded-[2px] bg-[#e2f4ff] text-[#123a88] font-[475] border border-[#a1c2c6]">
                     {scorecard.employee_name} ({scorecard.employee_level} BA)

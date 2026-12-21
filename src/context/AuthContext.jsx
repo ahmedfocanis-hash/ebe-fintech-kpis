@@ -27,7 +27,13 @@ export function AuthProvider({ children }) {
     }, 4500);
   };
 
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
+    const token = localStorage.getItem('fintech_kpi_token');
+    if (!token) {
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await fetchUsers();
       if (data.success) {
@@ -38,7 +44,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const refreshPeriods = useCallback(async (preferPeriod) => {
     const token = localStorage.getItem('fintech_kpi_token');
@@ -68,18 +74,17 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    loadUsers();
-  }, []);
-
-  useEffect(() => {
     if (currentUser) {
+      loadUsers();
       refreshPeriods();
     } else {
+      setUsers([]);
       setPeriods([]);
       setSelectedPeriod('');
       setUserPeriodMap([]);
+      setLoading(false);
     }
-  }, [currentUser?.id, refreshPeriods]);
+  }, [currentUser?.id, loadUsers, refreshPeriods]);
 
   const login = async (credentials) => {
     try {

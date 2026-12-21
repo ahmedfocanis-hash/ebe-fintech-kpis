@@ -1,12 +1,20 @@
+import 'dotenv/config';
+
 async function verifyProduction() {
   console.log('--- [Production Verification] Testing Live Vercel Deployment ---');
   console.log('Target: https://ebe-fintech-kpis.vercel.app');
 
-  // 1. Authenticate as Team Lead (Ahmed Hashim)
+  const verifyEmail = process.env.VERIFY_EMAIL;
+  const verifyPassword = process.env.VERIFY_PASSWORD;
+  if (!verifyEmail || !verifyPassword) {
+    throw new Error('Missing VERIFY_EMAIL or VERIFY_PASSWORD environment variables. Set them before running verify_production.js.');
+  }
+
+  // 1. Authenticate using explicit credentials from environment
   const loginRes = await fetch('https://ebe-fintech-kpis.vercel.app/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId: 47 })
+    body: JSON.stringify({ email: verifyEmail, password: verifyPassword })
   });
   const loginData = await loginRes.json();
   console.log('1. Login Status:', loginRes.status, '| Authenticated User:', loginData.user?.name, `(${loginData.user?.role})`);

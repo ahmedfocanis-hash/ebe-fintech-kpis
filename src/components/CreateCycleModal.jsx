@@ -66,10 +66,18 @@ export default function CreateCycleModal({ isOpen, onClose, initialPeriod }) {
     }
   }, [isOpen, initialPeriod, suggestedNextPeriod, isEmployee, currentUser, eligibleUsers]);
 
+  const isYearValid = useMemo(() => {
+    const trimmed = String(year).trim();
+    if (!/^\d{4}$/.test(trimmed)) return false;
+    const num = Number(trimmed);
+    return num >= 2020 && num <= 2100;
+  }, [year]);
+
   const targetPeriod = useMemo(() => {
     if (useCustomLabel) return customPeriod.trim().replace(/\s+/g, ' ');
-    return `${quarter} ${String(year).trim()}`.trim();
-  }, [useCustomLabel, customPeriod, quarter, year]);
+    if (!isYearValid) return '';
+    return `${quarter} ${String(year).trim()}`;
+  }, [useCustomLabel, customPeriod, quarter, year, isYearValid]);
 
   // Map user_id -> existing scorecard status for the selected targetPeriod
   const existingMap = useMemo(() => {
@@ -107,8 +115,18 @@ export default function CreateCycleModal({ isOpen, onClose, initialPeriod }) {
     e.preventDefault();
     setError('');
 
+    if (!useCustomLabel && !isYearValid) {
+      setError('Please enter a valid 4-digit year between 2020 and 2100 (e.g. 2026).');
+      return;
+    }
+
     if (!targetPeriod || targetPeriod.length < 2) {
       setError('Please enter a valid KPI cycle name (e.g. Q4 2026).');
+      return;
+    }
+
+    if (/^Q[1-4]$/i.test(targetPeriod)) {
+      setError('Quarter label must include a 4-digit year (e.g. Q4 2026).');
       return;
     }
 
@@ -227,12 +245,19 @@ export default function CreateCycleModal({ isOpen, onClose, initialPeriod }) {
                     <label className="block text-[11px] text-[#354d51] mb-1">Year</label>
                     <input
                       type="number"
-                      min="2024"
-                      max="2035"
+                      required
+                      min="2020"
+                      max="2100"
+                      step="1"
                       value={year}
                       onChange={(e) => setYear(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-[#ebebeb] rounded-[2px] text-sm font-mono text-[#032125] focus:outline-none focus:border-[#032125]"
+                      className={`w-full px-3 py-2 bg-white border rounded-[2px] text-sm font-mono text-[#032125] focus:outline-none focus:border-[#032125] ${
+                        isYearValid ? 'border-[#ebebeb]' : 'border-[#863d1c]'
+                      }`}
                     />
+                    {!isYearValid && (
+                      <p className="text-[10px] text-[#863d1c] mt-1">Enter a 4-digit year (2020–2100).</p>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -418,3 +443,4 @@ export default function CreateCycleModal({ isOpen, onClose, initialPeriod }) {
     </div>
   );
 }
+

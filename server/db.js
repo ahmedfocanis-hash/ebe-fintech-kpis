@@ -170,6 +170,15 @@ export async function initDatabase() {
     await db.exec(`ALTER TABLE scorecard_items ADD COLUMN auditor_comment TEXT DEFAULT NULL;`);
   } catch (e) {}
 
+  try {
+    await db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_scorecards_user_period
+      ON scorecards(user_id, LOWER(TRIM(period)));
+    `);
+  } catch (e) {
+    console.warn('[Migration Warning] Could not create idx_scorecards_user_period:', e.message);
+  }
+
   await ensureAhmedScorecard();
 }
 

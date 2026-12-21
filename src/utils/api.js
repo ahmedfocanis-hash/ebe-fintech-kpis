@@ -10,7 +10,9 @@ function getAuthHeaders(extraHeaders = {}) {
 }
 
 export async function fetchUsers() {
-  const res = await fetch(`${API_BASE}/users`);
+  const res = await fetch(`${API_BASE}/users`, {
+    headers: getAuthHeaders(),
+  });
   return res.json();
 }
 

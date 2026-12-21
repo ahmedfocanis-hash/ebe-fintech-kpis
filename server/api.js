@@ -38,8 +38,8 @@ export function authenticateToken(req, res, next) {
   }
 }
 
-// GET /api/users - Get all users for quick login / demo switching
-router.get('/users', async (req, res) => {
+// GET /api/users - Get all users (requires authentication)
+router.get('/users', authenticateToken, async (req, res) => {
   try {
     const users = await db.all(`
       SELECT id, email, name, role, level, department, title, avatar
@@ -58,38 +58,34 @@ router.get('/users', async (req, res) => {
   }
 });
 
-// POST /api/auth/login - Secure login with bcrypt verification & JWT issuance
+// POST /api/auth/login - Secure login with mandatory email + password bcrypt verification
 router.post('/auth/login', loginLimiter, async (req, res) => {
   try {
-    const { email, password, userId } = req.body;
-    let user;
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (email) {
-      user = await db.get(`
-        SELECT id, email, name, role, level, department, title, avatar, password, password_hash
-        FROM users 
-        WHERE LOWER(email) = LOWER(?)
-      `, [email]);
-    } else if (userId) {
-      user = await db.get(`
-        SELECT id, email, name, role, level, department, title, avatar, password, password_hash
-        FROM users 
-        WHERE id = ?
-      `, [userId]);
+    if (!email || !password) {
+      return res.status(401).json({ success: false, message: 'Email and password are required' });
     }
 
+    const user = await db.get(`
+      SELECT id, email, name, role, level, department, title, avatar, password, password_hash
+      FROM users 
+      WHERE LOWER(TRIM(email)) = LOWER(?)
+    `, [email]);
+
     if (!user) {
-      return res.status(401).json({ success: false, message: 'Invalid email or user credentials' });
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
     const hashToCompare = user.password_hash || user.password;
-    if (password) {
-      const isMatch = bcrypt.compareSync(password, hashToCompare);
-      if (!isMatch) {
-        return res.status(401).json({ success: false, message: 'Invalid password' });
-      }
-    } else if (!userId) {
-      return res.status(400).json({ success: false, message: 'Password required' });
+    if (!hashToCompare) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
+    }
+
+    const isMatch = await bcrypt.compare(password, hashToCompare);
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
     // Generate signed JWT token valid for 24 hours
@@ -207,19 +203,35 @@ router.get('/periods', authenticateToken, async (req, res) => {
   }
 });
 
+function normalizeAndValidatePeriod(rawPeriod) {
+  const collapsed = String(rawPeriod || '').trim().replace(/\s+/g, ' ');
+  if (!collapsed || collapsed.length < 2 || collapsed.length > 40) {
+    return { valid: false, message: 'Please provide a valid KPI cycle name (e.g. "Q4 2026").' };
+  }
+  if (/^Q[1-4]$/i.test(collapsed)) {
+    return { valid: false, message: 'Quarter label must include a 4-digit year (e.g. "Q4 2026").' };
+  }
+  const quarterMatch = collapsed.match(/^Q([1-4])\s*(\d{4})$/i);
+  if (quarterMatch) {
+    return { valid: true, period: `Q${quarterMatch[1]} ${quarterMatch[2]}` };
+  }
+  return { valid: true, period: collapsed };
+}
+
 // POST /api/scorecards/cycles - Create a new KPI cycle (idempotent, NEVER clears history)
 router.post('/scorecards/cycles', authenticateToken, async (req, res) => {
   try {
     const rawPeriod = req.body?.period;
     const requestedUserIds = req.body?.userIds;
 
-    const cleanPeriod = String(rawPeriod || '').trim().replace(/\s+/g, ' ');
-    if (!cleanPeriod || cleanPeriod.length < 2 || cleanPeriod.length > 40) {
+    const normalized = normalizeAndValidatePeriod(rawPeriod);
+    if (!normalized.valid) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide a valid KPI cycle name (e.g. "Q4 2026").'
+        message: normalized.message
       });
     }
+    const cleanPeriod = normalized.period;
 
     // Fetch all eligible evaluated users (EMPLOYEE and TEAM_LEAD)
     const eligibleUsers = await db.all(`
@@ -280,13 +292,36 @@ router.post('/scorecards/cycles', authenticateToken, async (req, res) => {
         continue;
       }
 
-      const scRes = await db.run(
-        `INSERT INTO scorecards (
-          user_id, period, status, self_submitted_at, reviewed_at, audited_at, manager_id,
-          self_composite_score, final_composite_score, tier, overall_manager_notes
-        ) VALUES (?, ?, 'Draft', null, null, null, null, 0.00, 0.00, 'Pending', '')`,
-        [user.id, cleanPeriod]
-      );
+      let scRes;
+      try {
+        scRes = await db.run(
+          `INSERT INTO scorecards (
+            user_id, period, status, self_submitted_at, reviewed_at, audited_at, manager_id,
+            self_composite_score, final_composite_score, tier, overall_manager_notes
+          ) VALUES (?, ?, 'Draft', null, null, null, null, 0.00, 0.00, 'Pending', '')`,
+          [user.id, cleanPeriod]
+        );
+      } catch (insertErr) {
+        const isUniqueViolation =
+          insertErr?.code === 'SQLITE_CONSTRAINT' ||
+          insertErr?.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+          /UNIQUE constraint failed/i.test(String(insertErr?.message || ''));
+
+        if (isUniqueViolation) {
+          const racedRow = await db.get(
+            `SELECT id, status FROM scorecards WHERE user_id = ? AND LOWER(TRIM(period)) = LOWER(TRIM(?)) LIMIT 1`,
+            [user.id, cleanPeriod]
+          );
+          skipped.push({
+            user_id: user.id,
+            name: user.name,
+            scorecard_id: racedRow?.id ?? null,
+            status: racedRow?.status ?? 'Draft'
+          });
+          continue;
+        }
+        throw insertErr;
+      }
 
       const newScorecardId = Number(scRes.lastInsertRowid);
 
